@@ -1,0 +1,91 @@
+title: waking-agents 事件驅動喚醒工作流程
+lang: zh
+theme: clean
+legend: true
+phases:
+  - id: phase_register
+    title: 階段一：規則註冊與執行路線分流
+    subtitle: Agent 透過 wake CLI 自助設定檔案異動觸發條件
+    color: slate
+    nodes:
+      - type: start
+        id: start
+      - type: step
+        id: parse_intent
+        label: 解析喚醒條件與目標路徑
+        sub: 決定監聽目錄、glob 篩選、防抖與觸發模式
+      - type: choice
+        id: choose_route
+        label: 選擇常駐喚醒或單次等待？
+        merge: true
+        branches:
+          - guard: "[常駐：wake add]"
+            nodes:
+              - type: step
+                id: write_rules
+                label: 寫入持久化規則檔案
+                sub: "rules.lock 鎖保護與原子寫入 rules.json"
+                color: teal
+          - guard: "[逃生口：wake wait]"
+            nodes:
+              - type: step
+                id: run_wait
+                label: 執行單次阻塞等待監聽
+                sub: "免 Sidecar 服務，觸發即回傳（逾時退出碼 2）"
+                color: blue
+
+  - id: phase_watch
+    title: 階段二：Agent Wakeup Sidecar 監聽與聚合
+    subtitle: 單一常駐服務跨重啟運作，背景熱重載規則並過濾系統雜訊
+    color: teal
+    nodes:
+      - type: step
+        id: reload_watchers
+        label: 讀取規則並掛載 fsnotify 監聽
+        sub: 單檔自動監聽父目錄，遞迴模式動態掛載新建子目錄
+        color: teal
+      - type: step
+        id: filter_debounce
+        label: 過濾暫存檔並執行防抖冷卻聚合
+        sub: 忽略 *.tmp、~*、.git；冷卻期內事件保留不遺失
+        color: slate
+      - type: step
+        id: render_prompt
+        label: 展開樣板變數並組裝觸發明細
+        sub: "支援 {{events}}、{{count}}、{{path}}、{{time}}"
+        color: blue
+
+  - id: phase_dispatch
+    title: 階段三：跨會話派送與日誌生命週期治理
+    subtitle: 繞過 Windows .bat 毀損陷阱喚醒目標對話，並自動輪轉紀錄
+    color: charcoal
+    nodes:
+      - type: choice
+        id: choose_target
+        label: 選擇目標喚醒模式？
+        merge: true
+        branches:
+          - guard: "[既有會話：--session]"
+            nodes:
+              - type: step
+                id: wake_session
+                label: 呼叫 agentapi 喚醒目標會話
+                sub: "send-message --as-user（直呼 language_server.exe）"
+                color: teal
+          - guard: "[全新對話：--new-conversation]"
+            nodes:
+              - type: step
+                id: open_new_conv
+                label: 呼叫 agentapi 開啟全新對話
+                sub: "new-conversation（可選指定 --model）"
+                color: amber
+      - type: step
+        id: log_and_disable
+        label: 寫入事件日誌並更新規則狀態
+        sub: "events.lock 獨立鎖、5 MB 輪轉、once 停用"
+        color: charcoal
+        note:
+          side: right
+          text: "2.86 us/op 事件比對\n79.4% 測試覆蓋率 (-race)"
+      - type: end
+        id: end

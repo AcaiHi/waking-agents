@@ -1,0 +1,9 @@
+{
+  "display_name": "Agent Wakeup",
+  "description": "Lets agents register persistent file and folder triggers that wake a target Antigravity session or open a new conversation via agentapi.",
+  "command": "/path/to/waking-agents/bin/wake",
+  "args": [
+    "daemon"
+  ],
+  "restart_policy": "always"
+}

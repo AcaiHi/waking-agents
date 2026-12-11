@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="816" height="848" viewBox="0 0 816 848">
+<rect x="0" y="0" width="816" height="848" fill="#FFFFFF"/>
+<title>waking-agents 事件驅動喚醒工作流程</title>
+
+<!-- Phase swimband fills -->
+<rect x="4" y="4" width="808" height="269" fill="#F8FAFC"/>
+<rect x="4" y="275" width="808" height="216" fill="#F0FDFA"/>
+<rect x="4" y="493" width="808" height="319" fill="#F8FAFC"/>
+<!-- Phase left accent bars -->
+<rect x="4" y="4" width="4" height="269" fill="#475569"/>
+<rect x="4" y="275" width="4" height="216" fill="#0D9488"/>
+<rect x="4" y="493" width="4" height="319" fill="#1E293B"/>
+<!-- Phase dividers -->
+<g stroke="#E2E8F0" stroke-width="1">
+<line x1="4" y1="274" x2="812" y2="274"/>
+<line x1="4" y1="492" x2="812" y2="492"/>
+<line x1="4" y1="813" x2="812" y2="813"/>
+</g>
+
+<!-- Control flow edges -->
+<path d="M454 36 V48" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M440 132 H305 Q297 132 297 140 V166" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M297 220 V238 Q297 246 305 246 H437" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M468 132 H603 Q611 132 611 140 V166" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M611 220 V238 Q611 246 603 246 H471" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M454 102 V114" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M454 255 V287" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M454 341 V353" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M454 407 V419" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M454 473 V551" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M440 569 H305 Q297 569 297 577 V603" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M297 657 V675 Q297 683 305 683 H437" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M468 569 H637.98 Q645.98 569 645.98 577 V603" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M645.98 657 V675 Q645.98 683 637.98 683 H471" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M454 692 V704" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M454 758 V770" stroke="#334155" stroke-width="1.2" fill="none"/>
+<polygon points="454,54 450.5,47 457.5,47" fill="#334155"/>
+<polygon points="297,172 293.5,165 300.5,165" fill="#334155"/>
+<polygon points="443,246 436,242.5 436,249.5" fill="#334155"/>
+<polygon points="611,172 607.5,165 614.5,165" fill="#334155"/>
+<polygon points="465,246 472,242.5 472,249.5" fill="#334155"/>
+<polygon points="454,120 450.5,113 457.5,113" fill="#334155"/>
+<polygon points="454,293 450.5,286 457.5,286" fill="#334155"/>
+<polygon points="454,359 450.5,352 457.5,352" fill="#334155"/>
+<polygon points="454,425 450.5,418 457.5,418" fill="#334155"/>
+<polygon points="454,557 450.5,550 457.5,550" fill="#334155"/>
+<polygon points="297,609 293.5,602 300.5,602" fill="#334155"/>
+<polygon points="443,683 436,679.5 436,686.5" fill="#334155"/>
+<polygon points="645.98,609 642.48,602 649.48,602" fill="#334155"/>
+<polygon points="465,683 472,679.5 472,686.5" fill="#334155"/>
+<polygon points="454,710 450.5,703 457.5,703" fill="#334155"/>
+<polygon points="454,776 450.5,769 457.5,769" fill="#334155"/>
+
+<!-- UML nodes -->
+<circle cx="454" cy="29" r="7" fill="#0F172A"/>
+<rect x="312" y="54" width="284" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="155" y="172" width="284" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="469" y="172" width="284" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+<polygon points="454,120 468,132 454,144 440,132" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="312" y="293" width="284" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="312" y="359" width="284" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="312" y="425" width="284" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+<rect x="155" y="609" width="284" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="503.98" y="609" width="284" height="48" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+<polygon points="454,557 468,569 454,581 440,569" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
+<rect x="312" y="710" width="284" height="48" rx="7" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
+<circle cx="454" cy="785" r="9" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.4"/>
+<circle cx="454" cy="785" r="5" fill="#0F172A"/>
+
+<!-- Merge nodes -->
+<polygon points="454,237 465,246 454,255 443,246" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<polygon points="454,674 465,683 454,692 443,683" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
+
+<!-- Step labels -->
+<text x="454" y="74" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="11" font-weight="bold" fill="#0F172A">解析喚醒條件與目標路徑</text>
+<text x="454" y="90" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9" fill="#64748B">決定監聽目錄、glob 篩選、防抖與觸發模式</text>
+<text x="297" y="192" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="11" font-weight="bold" fill="#0F172A">寫入持久化規則檔案</text>
+<text x="297" y="208" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9" fill="#64748B">rules.lock 鎖保護與原子寫入 rules.json</text>
+<text x="611" y="192" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="11" font-weight="bold" fill="#0F172A">執行單次阻塞等待監聽</text>
+<text x="611" y="208" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9" fill="#64748B">免 Sidecar 服務，觸發即回傳（逾時退出碼 2）</text>
+<text x="454" y="313" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="11" font-weight="bold" fill="#0F172A">讀取規則並掛載 fsnotify 監聽</text>
+<text x="454" y="329" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9" fill="#64748B">單檔自動監聽父目錄，遞迴模式動態掛載新建子目錄</text>
+<text x="454" y="379" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="11" font-weight="bold" fill="#0F172A">過濾暫存檔並執行防抖冷卻聚合</text>
+<text x="454" y="395" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9" fill="#64748B">忽略 *.tmp、~*、.git；冷卻期內事件保留不遺失</text>
+<text x="454" y="445" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="11" font-weight="bold" fill="#0F172A">展開樣板變數並組裝觸發明細</text>
+<text x="454" y="461" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9" fill="#64748B">支援 {{events}}、{{count}}、{{path}}、{{time}}</text>
+<text x="297" y="629" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="11" font-weight="bold" fill="#0F172A">呼叫 agentapi 喚醒目標會話</text>
+<text x="297" y="645" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9" fill="#64748B">send-message --as-user（直呼 language_server.exe）</text>
+<text x="645.98" y="629" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="11" font-weight="bold" fill="#0F172A">呼叫 agentapi 開啟全新對話</text>
+<text x="645.98" y="645" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9" fill="#64748B">new-conversation（可選指定 --model）</text>
+<text x="454" y="730" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="11" font-weight="bold" fill="#0F172A">寫入事件日誌並更新規則狀態</text>
+<text x="454" y="746" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9" fill="#64748B">events.lock 獨立鎖、5 MB 輪轉、once 停用</text>
+
+<!-- Guard and branch labels -->
+<text x="454" y="156" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="10" fill="#0F172A">選擇常駐喚醒或單次等待？</text>
+<text x="368.5" y="126" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9.5" fill="#0F172A">[常駐：wake add]</text>
+<text x="539.5" y="126" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9.5" fill="#0F172A">[逃生口：wake wait]</text>
+<text x="454" y="593" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="10" fill="#0F172A">選擇目標喚醒模式？</text>
+<text x="368.5" y="563" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9.5" fill="#0F172A">[既有會話：--session]</text>
+<text x="556.99" y="563" text-anchor="middle" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9.5" fill="#0F172A">[全新對話：--new-conversation]</text>
+
+<!-- Phase headers -->
+<text x="20" y="26" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="12" font-weight="bold" fill="#475569">階段一：規則註冊與執行路線分流</text>
+<text x="20" y="41" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="10" fill="#64748B">Agent 透過 wake CLI 自助設定檔案異動觸發條件</text>
+<text x="20" y="297" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="12" font-weight="bold" fill="#0D9488">階段二：Agent Wakeup Sidecar 監聽與聚合</text>
+<text x="20" y="312" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="10" fill="#64748B">單一常駐服務跨重啟運作，背景熱重載規則並過濾系統雜訊</text>
+<text x="20" y="515" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="12" font-weight="bold" fill="#1E293B">階段三：跨會話派送與日誌生命週期治理</text>
+<text x="20" y="530" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="10" fill="#64748B">繞過 Windows .bat 毀損陷阱喚醒目標對話，並自動輪轉紀錄</text>
+
+<!-- Callout notes -->
+<path d="M604 734 Q630 716 656 728" stroke="#1E293B" stroke-width="1" fill="none"/>
+<circle cx="604" cy="734" r="3.2" fill="#1E293B"/>
+<text x="662" y="731" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9.5" fill="#334155">2.86 us/op 事件比對</text>
+<text x="662" y="744" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9.5" fill="#334155">79.4% 測試覆蓋率 (-race)</text>
+
+<!-- Legend -->
+<circle cx="278.18" cy="832" r="5" fill="#0F172A"/>
+<circle cx="295.18" cy="832" r="6.5" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.2"/>
+<circle cx="295.18" cy="832" r="3.5" fill="#0F172A"/>
+<text x="309.18" y="835.5" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9.5" fill="#334155">初始／終止</text>
+<rect x="379.05" y="825" width="24" height="14" rx="4" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+<text x="409.05" y="835.5" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9.5" fill="#334155">活動節點</text>
+<polygon points="477.95,825 486.95,832 477.95,839 468.95,832" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+<text x="492.95" y="835.5" font-family="'Microsoft JhengHei', 'Noto Sans TC', 'Segoe UI', sans-serif" font-size="9.5" fill="#334155">決策／匯合</text>
+</svg>

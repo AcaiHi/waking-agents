@@ -1,0 +1,107 @@
+[
+  {
+    "id": "EV-01",
+    "hypothesis_id": "W1",
+    "change_type": "extract",
+    "eval_method": "baseline_vs_treatment",
+    "target": "src/sidecar.go, src/main.go, src/go.mod",
+    "scenario": "First-time open-source setup in an isolated temporary HOME: verify binary version via `--version` and register Agent Wakeup Sidecar manifest without modifying `config.json`.",
+    "edge_case": true,
+    "assertions": [
+      "`wake --version` prints injected version string and exits 0",
+      "`wake install-sidecar --json` creates valid `sidecar.json` pointing to resolved executable path",
+      "`~/.gemini/config/config.json` is never created or modified by `install-sidecar` or `uninstall-sidecar`",
+      "`src/go.mod` declares `github.com/fsnotify/fsnotify` as a direct dependency without `// indirect`"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 2,
+      "notes": "Baseline v0.1.0 exited 1 on both `wake --version` (unknown subcommand) and `wake install-sidecar` (unknown subcommand); `src/go.mod` marked `fsnotify` as `// indirect`."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 2,
+      "notes": "Candidate v1.0.0 exited 0 on both commands (`wake v1.0.0`, valid atomic `sidecar.json`, `config_untouched: true`, `config.json` not created); TestInstallAndUninstallSidecar and TestVersionFormatting passed under `-race`."
+    },
+    "verdict": "ship",
+    "rationale": "Eliminates manual JSON path editing for open-source onboarding while preserving the Antigravity config.json security boundary."
+  },
+  {
+    "id": "EV-02",
+    "hypothesis_id": "W2",
+    "change_type": "fix",
+    "eval_method": "regression",
+    "target": "src/main.go, src/dispatcher.go, src/cli_test.go, src/bench_test.go",
+    "scenario": "Run `wake disable <id> --home <dir>`, `enable <id> --home <dir>`, and `remove <id> --home <dir>` matching documented usage, plus Windows `.bat` unwrap fallback warning and full test coverage.",
+    "edge_case": true,
+    "assertions": [
+      "`disable`/`enable`/`remove <rule-id> --home <dir>` (and `--home=<dir>`) respect `--home` after positional argument",
+      "Unparseable or broken `.bat` wrapper logs explicit `warn:` instead of silently falling back to `cmd.exe`",
+      "`go test -race -cover ./...` passes with statement coverage >= 70% and reproducible Go benchmarks"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 2,
+      "notes": "Baseline v0.1.0 ignored `--home` placed after `r-1` and exited 1 with `error: rule \"r-1\" not found` on both `disable` and `remove`; statement coverage was 44.2% with 0 benchmarks."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 3,
+      "notes": "Candidate v1.0.0 passed `disable`, `enable`, and `remove` with trailing `--home` (all exit 0); TestBatUnwrapFallbackWarns verified explicit warning; `go test -race -cover` passed at 79.4% coverage with 3 micro-benchmarks (2.86 us/op event match)."
+    },
+    "verdict": "ship",
+    "rationale": "Fixes silent CLI flag-order contradiction with usage docs and raises regression safety from 44.2% to 79.4% under race detection."
+  },
+  {
+    "id": "EV-03",
+    "hypothesis_id": "W3",
+    "change_type": "fix",
+    "eval_method": "ab_comparison",
+    "target": "src/store.go, src/main.go, src/rotation_prune_test.go",
+    "scenario": "Long-running daemon state hygiene: verify decoupled `events.lock`, automatic rotation of a >6 MB `events.jsonl`, and pruning mixed `ACTIVE`/`TRIGGERED`/`DISABLED` rules.",
+    "edge_case": true,
+    "assertions": [
+      "`AppendEventLog` uses independent `events.lock` and does not block while `rules.lock` is held",
+      "Writing past 5 MB atomically rotates `events.jsonl` to exactly the latest 1,000 valid JSONL records without losing the newest event",
+      "`wake prune --dry-run` previews without mutating `rules.json`, and `wake prune` cleans `TRIGGERED` rules while strictly preserving all `ACTIVE` rules"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 1,
+      "notes": "Baseline v0.1.0 exited 1 on `wake prune` (`unknown subcommand`), shared `rules.lock` for event logging, and grew `events.jsonl` without bound."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 2,
+      "notes": "Candidate v1.0.0 passed `prune --dry-run` and `prune --json` (pruned `r-done`, kept `r-act`, exit 0); TestEventsLockDecoupledFromRulesLock, TestEventLogAutoRotationAt5MB, and TestCmdPruneMixedRuleStates passed under `-race`."
+    },
+    "verdict": "ship",
+    "rationale": "Prevents unbounded disk growth, lock contention, and stale rule buildup on persistent Sidecar daemons."
+  },
+  {
+    "id": "EV-04",
+    "hypothesis_id": "W4",
+    "change_type": "guard",
+    "eval_method": "ablation",
+    "target": "SKILL.md, README.md, README.en.md, CHANGELOG.md, docs/diagrams/*",
+    "scenario": "Cross-platform sanitized documentation and bilingual UML workflow diagrams compiled with `actflow --theme clean --strict-uml`.",
+    "edge_case": false,
+    "assertions": [
+      "Zero private paths, zero hardcoded drive letters, and zero emojis across the repository",
+      "Both `docs/diagrams/architecture-zh.yaml` and `architecture-en.yaml` pass `actflow check --strict-uml` with 0 errors and 0 warnings",
+      "Bilingual `README.md` and `README.en.md` embed 2x PNG diagrams (no Mermaid) and document full workflow + fresh eval evidence"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 0,
+      "notes": "Baseline v0.1.0 had no README, no CHANGELOG, no architecture diagrams, and hardcoded `D:\\Downloads\\papers` examples in SKILL.md."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 0,
+      "notes": "Both bilingual UML diagrams compiled with 0 errors / 0 warnings; SKILL.md provides cross-platform PowerShell/Bash executable path templates and documents all v1.0.0 subcommands."
+    },
+    "verdict": "ship",
+    "rationale": "Provides self-contained open-source onboarding and clean agent instructions without platform lock-in."
+  }
+]

@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="872" height="848" viewBox="0 0 872 848">
+<rect x="0" y="0" width="872" height="848" fill="#FFFFFF"/>
+<title>waking-agents Event-Driven Wakeup Workflow</title>
+
+<!-- Phase swimband fills -->
+<rect x="4" y="4" width="864" height="269" fill="#F8FAFC"/>
+<rect x="4" y="275" width="864" height="216" fill="#F0FDFA"/>
+<rect x="4" y="493" width="864" height="319" fill="#F8FAFC"/>
+<!-- Phase left accent bars -->
+<rect x="4" y="4" width="4" height="269" fill="#475569"/>
+<rect x="4" y="275" width="4" height="216" fill="#0D9488"/>
+<rect x="4" y="493" width="4" height="319" fill="#1E293B"/>
+<!-- Phase dividers -->
+<g stroke="#E2E8F0" stroke-width="1">
+<line x1="4" y1="274" x2="868" y2="274"/>
+<line x1="4" y1="492" x2="868" y2="492"/>
+<line x1="4" y1="813" x2="868" y2="813"/>
+</g>
+
+<!-- Control flow edges -->
+<path d="M523 36 V48" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M509 132 H378 Q370 132 370 140 V166" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M370 220 V238 Q370 246 378 246 H506" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M537 132 H676.68 Q684.68 132 684.68 140 V166" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M684.68 220 V238 Q684.68 246 676.68 246 H540" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M523 102 V114" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M523 255 V287" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M523 341 V353" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M523 407 V419" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M523 473 V551" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M509 569 H378 Q370 569 370 577 V603" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M370 657 V675 Q370 683 378 683 H506" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M537 569 H692.26 Q700.26 569 700.26 577 V603" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M700.26 657 V675 Q700.26 683 692.26 683 H540" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M523 692 V704" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M523 758 V770" stroke="#334155" stroke-width="1.2" fill="none"/>
+<polygon points="523,54 519.5,47 526.5,47" fill="#334155"/>
+<polygon points="370,172 366.5,165 373.5,165" fill="#334155"/>
+<polygon points="512,246 505,242.5 505,249.5" fill="#334155"/>
+<polygon points="684.68,172 681.18,165 688.18,165" fill="#334155"/>
+<polygon points="534,246 541,242.5 541,249.5" fill="#334155"/>
+<polygon points="523,120 519.5,113 526.5,113" fill="#334155"/>
+<polygon points="523,293 519.5,286 526.5,286" fill="#334155"/>
+<polygon points="523,359 519.5,352 526.5,352" fill="#334155"/>
+<polygon points="523,425 519.5,418 526.5,418" fill="#334155"/>
+<polygon points="523,557 519.5,550 526.5,550" fill="#334155"/>
+<polygon points="370,609 366.5,602 373.5,602" fill="#334155"/>
+<polygon points="512,683 505,679.5 505,686.5" fill="#334155"/>
+<polygon points="700.26,609 696.76,602 703.76,602" fill="#334155"/>
+<polygon points="534,683 541,679.5 541,686.5" fill="#334155"/>
+<polygon points="523,710 519.5,703 526.5,703" fill="#334155"/>
+<polygon points="523,776 519.5,769 526.5,769" fill="#334155"/>
+
+<!-- UML nodes -->
+<circle cx="523" cy="29" r="7" fill="#0F172A"/>
+<rect x="385" y="54" width="276" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="232" y="172" width="276" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="546.68" y="172" width="276" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+<polygon points="523,120 537,132 523,144 509,132" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="385" y="293" width="276" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="385" y="359" width="276" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="385" y="425" width="276" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+<rect x="232" y="609" width="276" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="562.26" y="609" width="276" height="48" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+<polygon points="523,557 537,569 523,581 509,569" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
+<rect x="385" y="710" width="276" height="48" rx="7" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
+<circle cx="523" cy="785" r="9" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.4"/>
+<circle cx="523" cy="785" r="5" fill="#0F172A"/>
+
+<!-- Merge nodes -->
+<polygon points="523,237 534,246 523,255 512,246" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<polygon points="523,674 534,683 523,692 512,683" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
+
+<!-- Step labels -->
+<text x="523" y="74" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Parse Watch Conditions and Target Path</text>
+<text x="523" y="90" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Set target path, globs, debounce, and mode</text>
+<text x="370" y="192" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Persist Rule to rules.json</text>
+<text x="370" y="208" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Atomic write guarded by rules.lock</text>
+<text x="684.68" y="192" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Run One-Shot Blocking Wait</text>
+<text x="684.68" y="208" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">No Sidecar needed; exit 2 on timeout</text>
+<text x="523" y="313" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Reload Rules and Attach Watchers</text>
+<text x="523" y="329" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Single-file parent watch + recursive subtrees</text>
+<text x="523" y="379" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Filter Temp Noise and Coalesce Events</text>
+<text x="523" y="395" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Ignore *.tmp/~*/.git; hold events during cooldown</text>
+<text x="523" y="445" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Render Prompt Template and Change List</text>
+<text x="523" y="461" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Expand {{events}}, {{count}}, {{path}}, {{time}}</text>
+<text x="370" y="629" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Dispatch Message to Target Session</text>
+<text x="370" y="645" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">agentapi send-message --as-user (direct exe)</text>
+<text x="700.26" y="629" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Launch New Agent Conversation</text>
+<text x="700.26" y="645" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">agentapi new-conversation (optional --model)</text>
+<text x="523" y="730" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Log Event and Update Rule State</text>
+<text x="523" y="746" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">events.lock, 5 MB rotation, once disable</text>
+
+<!-- Guard and branch labels -->
+<text x="523" y="156" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#0F172A">Persistent Sidecar or one-shot wait?</text>
+<text x="439.5" y="126" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Persistent: wake add]</text>
+<text x="610.84" y="126" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Escape hatch: wake wait]</text>
+<text x="523" y="593" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#0F172A">Select wakeup target mode?</text>
+<text x="439.5" y="563" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Existing: --session]</text>
+<text x="618.63" y="563" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Fresh: --new-conversation]</text>
+
+<!-- Phase headers -->
+<text x="20" y="26" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="bold" fill="#475569">Phase 1: Rule Registration &amp; Execution Route</text>
+<text x="20" y="41" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#64748B">Agents self-register filesystem triggers through the wake CLI</text>
+<text x="20" y="297" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="bold" fill="#0D9488">Phase 2: Agent Wakeup Sidecar Watch Pipeline</text>
+<text x="20" y="312" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#64748B">Single persistent Sidecar survives restarts and hot-reloads rules</text>
+<text x="20" y="515" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="bold" fill="#1E293B">Phase 3: Cross-Session Dispatch &amp; Hygiene</text>
+<text x="20" y="530" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#64748B">Unwrap Windows .bat shim safely and maintain bounded logs</text>
+
+<!-- Callout notes -->
+<path d="M669 734 Q695 716 721 728" stroke="#1E293B" stroke-width="1" fill="none"/>
+<circle cx="669" cy="734" r="3.2" fill="#1E293B"/>
+<text x="727" y="731" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">2.86 us/op event match</text>
+<text x="727" y="744" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">79.4% coverage (-race)</text>
+
+<!-- Legend -->
+<circle cx="285.47" cy="832" r="5" fill="#0F172A"/>
+<circle cx="302.47" cy="832" r="6.5" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.2"/>
+<circle cx="302.47" cy="832" r="3.5" fill="#0F172A"/>
+<text x="316.47" y="835.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Start / End</text>
+<rect x="394.42" y="825" width="24" height="14" rx="4" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+<text x="424.42" y="835.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Activity</text>
+<polygon points="494.27,825 503.27,832 494.27,839 485.27,832" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+<text x="509.27" y="835.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Decision / Merge</text>
+</svg>
