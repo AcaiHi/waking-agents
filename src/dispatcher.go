@@ -115,12 +115,15 @@ func buildAgentAPIArgs(prefix []string, rule Rule, renderedPrompt string) ([]str
 		if strings.TrimSpace(rule.SessionID) == "" {
 			return nil, fmt.Errorf("rule %s has empty session_id", rule.ID)
 		}
-		args = append(args, "send-message", "--title="+title)
+		args = append(args, "send-message")
 		if rule.AsUser {
+			// agentapi send-message treats --title and --as-user as mutually exclusive.
 			args = append(args, "--as-user")
 			if strings.TrimSpace(rule.Model) != "" {
 				args = append(args, "--model="+strings.TrimSpace(rule.Model))
 			}
+		} else {
+			args = append(args, "--title="+title)
 		}
 		args = append(args, "--", strings.TrimSpace(rule.SessionID), renderedPrompt)
 	}
