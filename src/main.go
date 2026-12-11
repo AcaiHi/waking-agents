@@ -102,6 +102,47 @@ Run "wake <subcommand> --help" for detailed options.
 `)
 }
 
+// reorderFlags moves flag tokens ahead of positional arguments so Go's standard flag.FlagSet
+// accepts flags both before and after positional args (e.g. "wake remove <id> --home <dir>").
+func reorderFlags(fs *flag.FlagSet, args []string) []string {
+	boolFlags := map[string]bool{}
+	fs.VisitAll(func(f *flag.Flag) {
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			boolFlags[f.Name] = true
+		}
+	})
+
+	var flags []string
+	var positionals []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			positionals = append(positionals, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			flags = append(flags, arg)
+			if strings.Contains(arg, "=") {
+				continue
+			}
+			name := strings.TrimLeft(arg, "-")
+			if name == "h" || name == "help" || boolFlags[name] {
+				continue
+			}
+			if fs.Lookup(name) != nil && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+			continue
+		}
+		positionals = append(positionals, arg)
+	}
+	if len(positionals) == 0 {
+		return flags
+	}
+	return append(append(flags, "--"), positionals...)
+}
+
 func cmdAdd(args []string) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory (default: ~/.gemini/antigravity/waking-agents)")
@@ -124,7 +165,7 @@ func cmdAdd(args []string) error {
 	repeat := fs.Bool("repeat", false, "Shorthand for --once=false (keep watching after each trigger)")
 	jsonOut := fs.Bool("json", false, "Print created rule as JSON")
 
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 
@@ -253,7 +294,7 @@ func cmdList(args []string) error {
 	homeDir := fs.String("home", "", "Override wake state directory")
 	showAll := fs.Bool("all", false, "Include disabled and completed rules")
 	jsonOut := fs.Bool("json", false, "Output as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 
@@ -318,7 +359,7 @@ func cmdList(args []string) error {
 func cmdRemove(args []string) error {
 	fs := flag.NewFlagSet("remove", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
@@ -360,7 +401,7 @@ func cmdSetEnabled(args []string, enabled bool) error {
 	}
 	fs := flag.NewFlagSet(verb, flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
@@ -393,7 +434,7 @@ func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory")
 	jsonOut := fs.Bool("json", false, "Output status as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 
@@ -445,7 +486,7 @@ func cmdLogs(args []string) error {
 	homeDir := fs.String("home", "", "Override wake state directory")
 	tail := fs.Int("tail", 20, "Number of recent event records to show")
 	jsonOut := fs.Bool("json", false, "Output as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 
@@ -488,7 +529,7 @@ func cmdWait(args []string) error {
 	debounceStr := fs.String("debounce", defaultDebounce, "Quiet window before returning (e.g. 500ms, 1s)")
 	timeoutStr := fs.String("timeout", "0s", "Maximum wait time before exiting with code 2 (0s = wait forever)")
 	jsonOut := fs.Bool("json", false, "Output triggered event payload as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 
@@ -561,7 +602,7 @@ func cmdDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory")
 	pollStr := fs.String("poll", "500ms", "Interval for hot-reloading rules.json")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 

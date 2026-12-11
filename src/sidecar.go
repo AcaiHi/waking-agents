@@ -90,7 +90,7 @@ func cmdInstallSidecarTo(args []string, out io.Writer) error {
 	configDir := fs.String("config-dir", "", "Override Antigravity config directory (default: ~/.gemini/config)")
 	binaryPath := fs.String("binary", "", "Override wake binary path written to sidecar.json (default: current executable)")
 	jsonOut := fs.Bool("json", false, "Output installation result as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 
@@ -146,7 +146,7 @@ func cmdUninstallSidecarTo(args []string, out io.Writer) error {
 	fs.SetOutput(out)
 	configDir := fs.String("config-dir", "", "Override Antigravity config directory (default: ~/.gemini/config)")
 	jsonOut := fs.Bool("json", false, "Output uninstallation result as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
 
