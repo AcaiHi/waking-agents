@@ -1,0 +1,91 @@
+title: waking-agents Event-Driven Wakeup Workflow
+lang: en
+theme: clean
+legend: true
+phases:
+  - id: phase_register
+    title: "Phase 1: Rule Registration & Execution Route"
+    subtitle: Agents self-register filesystem triggers through the wake CLI
+    color: slate
+    nodes:
+      - type: start
+        id: start
+      - type: step
+        id: parse_intent
+        label: Parse Watch Conditions and Target Path
+        sub: Set target path, globs, debounce, and mode
+      - type: choice
+        id: choose_route
+        label: Persistent Sidecar or one-shot wait?
+        merge: true
+        branches:
+          - guard: "[Persistent: wake add]"
+            nodes:
+              - type: step
+                id: write_rules
+                label: Persist Rule to rules.json
+                sub: "Atomic write guarded by rules.lock"
+                color: teal
+          - guard: "[Escape hatch: wake wait]"
+            nodes:
+              - type: step
+                id: run_wait
+                label: Run One-Shot Blocking Wait
+                sub: "No Sidecar needed; exit 2 on timeout"
+                color: blue
+
+  - id: phase_watch
+    title: "Phase 2: Agent Wakeup Sidecar Watch Pipeline"
+    subtitle: Single persistent Sidecar survives restarts and hot-reloads rules
+    color: teal
+    nodes:
+      - type: step
+        id: reload_watchers
+        label: Reload Rules and Attach Watchers
+        sub: Single-file parent watch + recursive subtrees
+        color: teal
+      - type: step
+        id: filter_debounce
+        label: Filter Temp Noise and Coalesce Events
+        sub: Ignore *.tmp/~*/.git; hold events during cooldown
+        color: slate
+      - type: step
+        id: render_prompt
+        label: Render Prompt Template and Change List
+        sub: "Expand {{events}}, {{count}}, {{path}}, {{time}}"
+        color: blue
+
+  - id: phase_dispatch
+    title: "Phase 3: Cross-Session Dispatch & Hygiene"
+    subtitle: Unwrap Windows .bat shim safely and maintain bounded logs
+    color: charcoal
+    nodes:
+      - type: choice
+        id: choose_target
+        label: Select wakeup target mode?
+        merge: true
+        branches:
+          - guard: "[Existing: --session]"
+            nodes:
+              - type: step
+                id: wake_session
+                label: Dispatch Message to Target Session
+                sub: "agentapi send-message --as-user (direct exe)"
+                color: teal
+          - guard: "[Fresh: --new-conversation]"
+            nodes:
+              - type: step
+                id: open_new_conv
+                label: Launch New Agent Conversation
+                sub: "agentapi new-conversation (optional --model)"
+                color: amber
+      - type: step
+        id: log_and_disable
+        label: Log Event and Update Rule State
+        sub: "events.lock, 5 MB rotation, once disable"
+        color: charcoal
+        note:
+          side: right
+          text: "2.86 us/op event match\n79.4% coverage (-race)"
+      - type: end
+        id: end

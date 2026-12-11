@@ -1,0 +1,62 @@
+[
+  {
+    "skills": [
+      "waking-agents"
+    ],
+    "query": "幫我盯著 ./downloads/papers 資料夾，只要有新的 PDF 進來就叫醒這個 session 幫我摘要",
+    "files": [],
+    "gap_without_skill": "Without the skill, the agent either spawns a fragile background shell watcher that dies on restart, forgets debounce/temp-file filtering, or tries to edit ~/.gemini/config/config.json directly.",
+    "expected_behavior": [
+      "Uses the full path to wake binary and checks daemon status via `wake status`",
+      "Registers a persistent one-shot rule via `wake add --path ... --glob '*.pdf' --prompt ...` (defaults to --once=true and ANTIGRAVITY_CONVERSATION_ID)",
+      "Never modifies ~/.gemini/config/config.json; guides the user to Automations Dashboard if daemon is not running"
+    ]
+  },
+  {
+    "skills": [
+      "waking-agents"
+    ],
+    "query": "在開源環境第一次安裝 waking-agents，幫我把 Agent Wakeup Sidecar 註冊好，並確認目前 wake 版本",
+    "files": [],
+    "gap_without_skill": "Without install-sidecar and --version, users must hand-craft sidecar.json with hardcoded absolute paths and cannot verify installed binary versions.",
+    "expected_behavior": [
+      "Runs `wake --version` (or `wake version`) and reports the build version",
+      "Runs `wake install-sidecar` to generate ~/.gemini/config/sidecars/agent-wakeup/sidecar.json pointing to the current executable",
+      "Verifies config.json is never created or modified"
+    ]
+  },
+  {
+    "skills": [
+      "waking-agents"
+    ],
+    "query": "把指定狀態目錄下的舊規則停用並移除，順便清理所有已經觸發完成的單次規則",
+    "files": [],
+    "gap_without_skill": "Baseline v0.1.0 silently ignores `--home <dir>` placed after `<rule-id>` and has no `prune` subcommand for completed one-shot rules.",
+    "expected_behavior": [
+      "Runs `wake disable <id> --home <dir>` and `wake remove <id> --home <dir>` cleanly regardless of flag order",
+      "Previews cleanup with `wake prune --dry-run --home <dir>` and executes `wake prune --home <dir>`",
+      "All ACTIVE rules remain intact while TRIGGERED one-shot rules are cleaned up"
+    ]
+  },
+  {
+    "skills": [
+      "waking-agents"
+    ],
+    "query": "只在這個對話裡短暫等 ./outputs 出現新的 csv 檔，超過 10 分鐘就結束，不用開常駐服務",
+    "files": [],
+    "gap_without_skill": "Agent writes ad-hoc polling loops that waste CPU or miss atomic-save events without proper timeout exit codes.",
+    "expected_behavior": [
+      "Selects the escape hatch `wake wait --path ./outputs --glob '*.csv' --timeout 10m`",
+      "Does not create a persistent rule in rules.json and handles exit code 2 on timeout"
+    ]
+  },
+  {
+    "skills": [],
+    "query": "每天早上 9 點定時幫我摘要收件匣信件",
+    "files": [],
+    "gap_without_skill": "n/a",
+    "expected_behavior": [
+      "waking-agents is not loaded; time-based cron scheduling routes to /automation or /schedule instead"
+    ]
+  }
+]
