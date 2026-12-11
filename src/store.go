@@ -14,9 +14,11 @@ import (
 )
 
 const (
-	defaultDebounce = "1s"
-	defaultCooldown = "3s"
-	rulesVersion    = 1
+	defaultDebounce     = "1s"
+	defaultCooldown     = "3s"
+	rulesVersion        = 1
+	maxEventLogBytes    = 5 << 20 // 5 MB auto-rotation threshold
+	retainEventLogLines = 1000    // keep the latest 1,000 records on rotation
 )
 
 // Rule defines one persistent watch rule managed by the daemon.
@@ -112,17 +114,22 @@ func NewStore(homeDir string) (*Store, error) {
 	return &Store{HomeDir: abs}, nil
 }
 
-func (s *Store) RulesPath() string     { return filepath.Join(s.HomeDir, "rules.json") }
-func (s *Store) LockPath() string      { return filepath.Join(s.HomeDir, "rules.lock") }
-func (s *Store) EventsLogPath() string { return filepath.Join(s.HomeDir, "events.jsonl") }
-func (s *Store) HeartbeatPath() string { return filepath.Join(s.HomeDir, "daemon.json") }
+func (s *Store) RulesPath() string      { return filepath.Join(s.HomeDir, "rules.json") }
+func (s *Store) LockPath() string       { return filepath.Join(s.HomeDir, "rules.lock") }
+func (s *Store) EventsLockPath() string { return filepath.Join(s.HomeDir, "events.lock") }
+func (s *Store) EventsLogPath() string  { return filepath.Join(s.HomeDir, "events.jsonl") }
+func (s *Store) HeartbeatPath() string  { return filepath.Join(s.HomeDir, "daemon.json") }
 
-// withLock acquires a cooperative lock file with stale-lock recovery.
+// withLock acquires the rules.lock cooperative lock file with stale-lock recovery.
 func (s *Store) withLock(fn func() error) error {
+	return s.withLockFile(s.LockPath(), fn)
+}
+
+// withLockFile acquires a named cooperative lock file with stale-lock recovery.
+func (s *Store) withLockFile(lockPath string, fn func() error) error {
 	const maxWait = 5 * time.Second
 	const staleAge = 30 * time.Second
 	deadline := time.Now().Add(maxWait)
-	lockPath := s.LockPath()
 
 	var acquired bool
 	for time.Now().Before(deadline) {
@@ -197,12 +204,7 @@ func (s *Store) UpdateRules(fn func(*RuleFile) error) (RuleFile, error) {
 	return out, err
 }
 
-func (s *Store) writeJSONAtomic(target string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
+func (s *Store) writeBytesAtomic(target string, data []byte) error {
 	tmp := fmt.Sprintf("%s.%d.%s.tmp", target, os.Getpid(), randomHex(4))
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return fmt.Errorf("write temp file: %w", err)
@@ -220,21 +222,87 @@ func (s *Store) writeJSONAtomic(target string, v any) error {
 	return fmt.Errorf("atomic rename to %s: %w", target, renameErr)
 }
 
+func (s *Store) writeJSONAtomic(target string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	return s.writeBytesAtomic(target, data)
+}
+
 func (s *Store) AppendEventLog(rec EventRecord) error {
 	line, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
 	line = append(line, '\n')
-	return s.withLock(func() error {
-		f, err := os.OpenFile(s.EventsLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	return s.withLockFile(s.EventsLockPath(), func() error {
+		logPath := s.EventsLogPath()
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		_, err = f.Write(line)
-		return err
+		_, writeErr := f.Write(line)
+		closeErr := f.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if info, statErr := os.Stat(logPath); statErr == nil && info.Size() > maxEventLogBytes {
+			return s.rotateEventLogLocked()
+		}
+		return nil
 	})
+}
+
+// rotateEventLogLocked trims events.jsonl down to the latest retainEventLogLines valid JSONL entries
+// using an atomic file swap. Caller must hold EventsLockPath and have closed any open write handle.
+func (s *Store) rotateEventLogLocked() error {
+	logPath := s.EventsLogPath()
+	f, err := os.Open(logPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+
+	var kept [][]byte
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		raw := strings.TrimSpace(scanner.Text())
+		if raw == "" {
+			continue
+		}
+		if !json.Valid([]byte(raw)) {
+			continue
+		}
+		kept = append(kept, []byte(raw))
+	}
+	scanErr := scanner.Err()
+	_ = f.Close()
+	if scanErr != nil {
+		return scanErr
+	}
+
+	if len(kept) > retainEventLogLines {
+		kept = kept[len(kept)-retainEventLogLines:]
+	}
+
+	totalLen := 0
+	for _, b := range kept {
+		totalLen += len(b) + 1
+	}
+	buf := make([]byte, 0, totalLen)
+	for _, b := range kept {
+		buf = append(buf, b...)
+		buf = append(buf, '\n')
+	}
+	return s.writeBytesAtomic(logPath, buf)
 }
 
 func (s *Store) ReadEventLogs(tail int) ([]EventRecord, error) {
