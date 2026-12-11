@@ -47,6 +47,8 @@ func main() {
 		err = cmdSetEnabled(args, true)
 	case "disable":
 		err = cmdSetEnabled(args, false)
+	case "prune":
+		err = cmdPrune(args)
 	case "status":
 		err = cmdStatus(args)
 	case "logs":
@@ -88,9 +90,10 @@ Usage:
   wake add     --path <dir|file> --prompt <text> [options]
   wake list    [--all] [--json] [--home <dir>]
   wake remove  <rule-id> [--home <dir>]
-  wake enable  <rule-id> [--home <dir>]
-  wake disable <rule-id> [--home <dir>]
-  wake status  [--json] [--home <dir>]
+  wake enable            <rule-id> [--home <dir>]
+  wake disable           <rule-id> [--home <dir>]
+  wake prune             [--days 0] [--include-disabled] [--dry-run] [--json] [--home <dir>]
+  wake status            [--json] [--home <dir>]
   wake logs    [--tail 20] [--json] [--home <dir>]
   wake wait              --path <dir|file> [options]
   wake daemon            [--poll 500ms] [--home <dir>]
@@ -427,6 +430,111 @@ func cmdSetEnabled(args []string, enabled bool) error {
 		return err
 	}
 	fmt.Printf("Set rule %s enabled=%v\n", ruleID, enabled)
+	return nil
+}
+
+func isRulePrunable(r Rule, includeDisabled bool, cutoff time.Time) bool {
+	// Never prune active rules.
+	if r.Enabled {
+		return false
+	}
+	isTriggeredOnce := r.Once && r.TriggeredCount > 0
+	if !includeDisabled && !isTriggeredOnce {
+		return false
+	}
+	if !cutoff.IsZero() {
+		tsStr := nonEmpty(r.LastTriggeredAt, nonEmpty(r.UpdatedAt, r.CreatedAt))
+		ts, err := time.Parse(time.RFC3339, tsStr)
+		if err != nil {
+			return false
+		}
+		if !ts.Before(cutoff) {
+			return false
+		}
+	}
+	return true
+}
+
+func cmdPrune(args []string) error {
+	fs := flag.NewFlagSet("prune", flag.ContinueOnError)
+	homeDir := fs.String("home", "", "Override wake state directory")
+	days := fs.Int("days", 0, "Only prune rules older than N days (0 = all matching completed rules)")
+	includeDisabled := fs.Bool("include-disabled", false, "Also prune manually disabled rules in addition to completed one-shot rules")
+	dryRun := fs.Bool("dry-run", false, "Preview rules that would be pruned without modifying rules.json")
+	jsonOut := fs.Bool("json", false, "Output prune summary as JSON")
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
+		return err
+	}
+	if *days < 0 {
+		return errors.New("--days cannot be negative")
+	}
+
+	var cutoff time.Time
+	if *days > 0 {
+		cutoff = time.Now().Add(-time.Duration(*days) * 24 * time.Hour)
+	}
+
+	store, err := NewStore(*homeDir)
+	if err != nil {
+		return err
+	}
+
+	var removedIDs []string
+	var remaining int
+
+	if *dryRun {
+		rf, err := store.LoadRules()
+		if err != nil {
+			return err
+		}
+		for _, r := range rf.Rules {
+			if isRulePrunable(r, *includeDisabled, cutoff) {
+				removedIDs = append(removedIDs, r.ID)
+			} else {
+				remaining++
+			}
+		}
+	} else {
+		rf, err := store.UpdateRules(func(rf *RuleFile) error {
+			kept := make([]Rule, 0, len(rf.Rules))
+			for _, r := range rf.Rules {
+				if isRulePrunable(r, *includeDisabled, cutoff) {
+					removedIDs = append(removedIDs, r.ID)
+					continue
+				}
+				kept = append(kept, r)
+			}
+			rf.Rules = kept
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		remaining = len(rf.Rules)
+	}
+
+	if removedIDs == nil {
+		removedIDs = []string{}
+	}
+	if *jsonOut {
+		return printJSON(map[string]any{
+			"dry_run":     *dryRun,
+			"pruned":      len(removedIDs),
+			"pruned_ids":  removedIDs,
+			"remaining":   remaining,
+			"rules_path":  store.RulesPath(),
+		})
+	}
+
+	if len(removedIDs) == 0 {
+		fmt.Printf("No rules eligible for pruning (%d remaining).\n", remaining)
+		return nil
+	}
+	if *dryRun {
+		fmt.Printf("[dry-run] Would prune %d rule(s) (%d remaining): %s\n", len(removedIDs), remaining, strings.Join(removedIDs, ", "))
+		return nil
+	}
+	fmt.Printf("Pruned %d rule(s) (%d remaining): %s\n", len(removedIDs), remaining, strings.Join(removedIDs, ", "))
 	return nil
 }
 
