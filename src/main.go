@@ -17,6 +17,13 @@ import (
 
 const sidecarConfigRelative = `.gemini/config/config.json`
 
+// version is injected at build time via -ldflags "-X main.version=vX.Y.Z".
+var version = "dev"
+
+func formatVersion() string {
+	return "wake " + version
+}
+
 func main() {
 	log.SetFlags(log.LstdFlags)
 
@@ -48,6 +55,13 @@ func main() {
 		err = cmdWait(args)
 	case "daemon":
 		err = cmdDaemon(args)
+	case "install-sidecar":
+		err = cmdInstallSidecar(args)
+	case "uninstall-sidecar":
+		err = cmdUninstallSidecar(args)
+	case "version", "--version", "-version", "-v":
+		fmt.Println(formatVersion())
+		return
 	case "help", "-h", "--help":
 		printUsage()
 		return
@@ -78,8 +92,11 @@ Usage:
   wake disable <rule-id> [--home <dir>]
   wake status  [--json] [--home <dir>]
   wake logs    [--tail 20] [--json] [--home <dir>]
-  wake wait    --path <dir|file> [options]
-  wake daemon  [--poll 500ms] [--home <dir>]
+  wake wait              --path <dir|file> [options]
+  wake daemon            [--poll 500ms] [--home <dir>]
+  wake install-sidecar   [--config-dir <dir>] [--binary <path>] [--json]
+  wake uninstall-sidecar [--config-dir <dir>] [--json]
+  wake version           (or --version / -v)
 
 Run "wake <subcommand> --help" for detailed options.
 `)
