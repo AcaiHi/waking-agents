@@ -7,6 +7,7 @@ import (
 	"flag"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -166,7 +167,7 @@ func TestBuildAgentAPIArgsAndDescribe(t *testing.T) {
 		t.Fatalf("Describe with prefix: got %q", got)
 	}
 
-	// Session mode with as_user=true and model.
+	// Session mode with as_user=true and model: MUST omit --title (mutually exclusive with --as-user).
 	args, err := buildAgentAPIArgs([]string{"agentapi"}, Rule{
 		ID:         "r-1",
 		Name:       "PDF Watch",
@@ -179,12 +180,17 @@ func TestBuildAgentAPIArgsAndDescribe(t *testing.T) {
 		t.Fatalf("buildAgentAPIArgs session: %v", err)
 	}
 	joined := strings.Join(args, "|")
-	want := "agentapi|send-message|--title=PDF Watch|--as-user|--model=flash|--|conv-99|hello\nworld"
+	want := "agentapi|send-message|--as-user|--model=flash|--|conv-99|hello\nworld"
 	if joined != want {
-		t.Fatalf("session args got %q, want %q", joined, want)
+		t.Fatalf("session as_user=true args got %q, want %q", joined, want)
+	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "--title") {
+			t.Fatalf("session as_user=true must never pass --title, got args: %v", args)
+		}
 	}
 
-	// Session mode with empty name falls back to default title, as_user=false omits --as-user and --model.
+	// Session mode with empty name falls back to default title; as_user=false includes --title and omits --as-user/--model.
 	args, err = buildAgentAPIArgs(nil, Rule{
 		ID:         "r-2",
 		TargetMode: "session",
@@ -195,8 +201,9 @@ func TestBuildAgentAPIArgsAndDescribe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildAgentAPIArgs session no-user: %v", err)
 	}
-	if strings.Contains(strings.Join(args, " "), "--as-user") || !strings.Contains(strings.Join(args, " "), "--title=Agent Wakeup: r-2") {
-		t.Fatalf("unexpected non-as-user args: %v", args)
+	wantNoUser := "send-message|--title=Agent Wakeup: r-2|--|conv-100|msg"
+	if strings.Join(args, "|") != wantNoUser {
+		t.Fatalf("session as_user=false args got %q, want %q", strings.Join(args, "|"), wantNoUser)
 	}
 
 	// Empty session_id returns error.
@@ -204,7 +211,7 @@ func TestBuildAgentAPIArgsAndDescribe(t *testing.T) {
 		t.Fatalf("expected error for empty session_id")
 	}
 
-	// New conversation mode with model.
+	// New conversation mode with model keeps --title.
 	args, err = buildAgentAPIArgs(nil, Rule{
 		ID:         "r-new",
 		Name:       "Daily Summary",
@@ -222,6 +229,116 @@ func TestBuildAgentAPIArgsAndDescribe(t *testing.T) {
 	// Dispatch with empty session_id fails fast before exec.
 	if _, err := d1.Dispatch(context.Background(), Rule{ID: "r-bad", TargetMode: "session"}, "hi", nil); err == nil {
 		t.Fatalf("expected Dispatch error for empty session_id")
+	}
+}
+
+func TestAgentAPISendMessageFlagContract(t *testing.T) {
+	// Verify mutual exclusion invariant across all mode / as_user / name / model combinations:
+	// agentapi send-message forbids combining --title with --as-user.
+	cases := []struct {
+		name      string
+		rule      Rule
+		wantTitle bool
+		wantUser  bool
+		wantModel bool
+	}{
+		{
+			name:      "session_as_user_named_with_model",
+			rule:      Rule{ID: "c1", Name: "Watch A", TargetMode: "session", SessionID: "s1", AsUser: true, Model: "flash"},
+			wantTitle: false,
+			wantUser:  true,
+			wantModel: true,
+		},
+		{
+			name:      "session_as_user_unnamed_no_model",
+			rule:      Rule{ID: "c2", TargetMode: "session", SessionID: "s2", AsUser: true},
+			wantTitle: false,
+			wantUser:  true,
+			wantModel: false,
+		},
+		{
+			name:      "session_default_mode_as_user",
+			rule:      Rule{ID: "c3", Name: "Watch Default", TargetMode: "", SessionID: "s3", AsUser: true},
+			wantTitle: false,
+			wantUser:  true,
+			wantModel: false,
+		},
+		{
+			name:      "session_agent_message_named",
+			rule:      Rule{ID: "c4", Name: "Watch B", TargetMode: "session", SessionID: "s4", AsUser: false, Model: "pro"},
+			wantTitle: true,
+			wantUser:  false,
+			wantModel: false,
+		},
+		{
+			name:      "session_agent_message_unnamed",
+			rule:      Rule{ID: "c5", TargetMode: "session", SessionID: "s5", AsUser: false},
+			wantTitle: true,
+			wantUser:  false,
+			wantModel: false,
+		},
+		{
+			name:      "new_conversation_named",
+			rule:      Rule{ID: "c6", Name: "New Conv", TargetMode: "new_conversation", AsUser: true, Model: "flash"},
+			wantTitle: true,
+			wantUser:  false,
+			wantModel: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args, err := buildAgentAPIArgs(nil, tc.rule, "payload")
+			if err != nil {
+				t.Fatalf("buildAgentAPIArgs: %v", err)
+			}
+			var hasTitle, hasUser, hasModel bool
+			for _, a := range args {
+				if a == "--" {
+					break
+				}
+				if strings.HasPrefix(a, "--title=") || a == "--title" {
+					hasTitle = true
+				}
+				if a == "--as-user" {
+					hasUser = true
+				}
+				if strings.HasPrefix(a, "--model=") || a == "--model" {
+					hasModel = true
+				}
+			}
+			if hasTitle && hasUser {
+				t.Fatalf("contract violation: --title and --as-user are mutually exclusive, got %v", args)
+			}
+			if hasTitle != tc.wantTitle || hasUser != tc.wantUser || hasModel != tc.wantModel {
+				t.Fatalf("flags mismatch: got (title=%v user=%v model=%v), want (title=%v user=%v model=%v), args=%v",
+					hasTitle, hasUser, hasModel, tc.wantTitle, tc.wantUser, tc.wantModel, args)
+			}
+		})
+	}
+
+	// Optional live CLI contract check when agentapi is installed locally (skipped in CI without agentapi).
+	exe, prefix := resolveAgentAPIBinary()
+	if filepath.IsAbs(exe) {
+		if _, err := os.Stat(exe); err != nil {
+			t.Logf("agentapi not installed locally (%v); skipping live --help contract check", err)
+			return
+		}
+	} else if _, err := exec.LookPath(exe); err != nil {
+		t.Logf("agentapi not on PATH (%v); skipping live --help contract check", err)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	helpArgs := append(append([]string(nil), prefix...), "send-message", "--help")
+	out, err := exec.CommandContext(ctx, exe, helpArgs...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("live agentapi send-message --help failed: %v (%s)", err, string(out))
+	}
+	helpText := string(out)
+	if !strings.Contains(helpText, "--as-user") || !strings.Contains(helpText, "--title") {
+		t.Fatalf("unexpected agentapi send-message --help output (missing expected flags): %s", helpText)
 	}
 }
 
