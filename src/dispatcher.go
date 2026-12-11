@@ -1,0 +1,142 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// DispatchResult captures the outcome of sending a trigger notification.
+type DispatchResult struct {
+	Output string
+}
+
+// Dispatcher delivers a rendered notification to its target (e.g. via agentapi).
+type Dispatcher interface {
+	Dispatch(ctx context.Context, rule Rule, renderedPrompt string, changes []string) (DispatchResult, error)
+	Describe() string
+}
+
+// AgentAPIDispatcher invokes Antigravity's agentapi CLI.
+type AgentAPIDispatcher struct {
+	ExePath    string
+	PrefixArgs []string
+	Timeout    time.Duration
+}
+
+var batExePattern = regexp.MustCompile(`"([^"]+\.exe)"\s+agentapi`)
+
+// NewAgentAPIDispatcher locates agentapi and resolves direct language_server.exe on Windows
+// to avoid cmd.exe mangling newlines, quotes, and special characters in multi-line prompts.
+func NewAgentAPIDispatcher() *AgentAPIDispatcher {
+	exe, prefix := resolveAgentAPIBinary()
+	return &AgentAPIDispatcher{
+		ExePath:    exe,
+		PrefixArgs: prefix,
+		Timeout:    30 * time.Second,
+	}
+}
+
+func resolveAgentAPIBinary() (string, []string) {
+	candidates := []string{}
+	if p, err := exec.LookPath("agentapi"); err == nil {
+		candidates = append(candidates, p)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if runtime.GOOS == "windows" {
+			candidates = append(candidates,
+				filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi.bat"),
+				filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi.exe"),
+			)
+		} else {
+			candidates = append(candidates,
+				filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi"),
+			)
+		}
+	}
+
+	for _, c := range candidates {
+		info, err := os.Stat(c)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(c), ".bat") {
+			if data, readErr := os.ReadFile(c); readErr == nil {
+				if m := batExePattern.FindSubmatch(data); len(m) == 2 {
+					directExe := string(m[1])
+					if _, statErr := os.Stat(directExe); statErr == nil {
+						return directExe, []string{"agentapi"}
+					}
+				}
+			}
+		}
+		return c, nil
+	}
+	return "agentapi", nil
+}
+
+func (d *AgentAPIDispatcher) Describe() string {
+	if len(d.PrefixArgs) > 0 {
+		return d.ExePath + " " + strings.Join(d.PrefixArgs, " ")
+	}
+	return d.ExePath
+}
+
+func (d *AgentAPIDispatcher) Dispatch(ctx context.Context, rule Rule, renderedPrompt string, _ []string) (DispatchResult, error) {
+	timeout := d.Timeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	args := append([]string(nil), d.PrefixArgs...)
+	title := strings.TrimSpace(rule.Name)
+	if title == "" {
+		title = "Agent Wakeup: " + rule.ID
+	}
+
+	switch rule.TargetMode {
+	case "new_conversation":
+		args = append(args, "new-conversation", "--title="+title)
+		if strings.TrimSpace(rule.Model) != "" {
+			args = append(args, "--model="+strings.TrimSpace(rule.Model))
+		}
+		args = append(args, "--", renderedPrompt)
+	default: // "session"
+		if strings.TrimSpace(rule.SessionID) == "" {
+			return DispatchResult{}, fmt.Errorf("rule %s has empty session_id", rule.ID)
+		}
+		args = append(args, "send-message", "--title="+title)
+		if rule.AsUser {
+			args = append(args, "--as-user")
+			if strings.TrimSpace(rule.Model) != "" {
+				args = append(args, "--model="+strings.TrimSpace(rule.Model))
+			}
+		}
+		args = append(args, "--", strings.TrimSpace(rule.SessionID), renderedPrompt)
+	}
+
+	cmd := exec.CommandContext(runCtx, d.ExePath, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	combined := strings.TrimSpace(strings.TrimSpace(stdout.String()) + "\n" + strings.TrimSpace(stderr.String()))
+	combined = strings.TrimSpace(combined)
+	if err != nil {
+		if combined != "" {
+			return DispatchResult{Output: combined}, fmt.Errorf("agentapi failed: %w (%s)", err, combined)
+		}
+		return DispatchResult{}, fmt.Errorf("agentapi failed: %w", err)
+	}
+	return DispatchResult{Output: combined}, nil
+}
