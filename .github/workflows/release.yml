@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Cross-Platform Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: src/go.mod
+
+      - name: Verify tests before release
+        working-directory: src
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Build release binaries
+        working-directory: src
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p ../dist
+          GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -X main.version=${TAG}" -o ../dist/wake-${TAG}-windows-amd64.exe .
+          GOOS=darwin  GOARCH=arm64 go build -ldflags "-s -w -X main.version=${TAG}" -o ../dist/wake-${TAG}-darwin-arm64 .
+          GOOS=darwin  GOARCH=amd64 go build -ldflags "-s -w -X main.version=${TAG}" -o ../dist/wake-${TAG}-darwin-amd64 .
+          GOOS=linux   GOARCH=amd64 go build -ldflags "-s -w -X main.version=${TAG}" -o ../dist/wake-${TAG}-linux-amd64 .
+          cd ../dist
+          sha256sum wake-* > checksums.txt
+          cat checksums.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* \
+              --title "waking-agents ${TAG}" \
+              --generate-notes
+          fi
