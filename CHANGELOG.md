@@ -4,6 +4,24 @@
 
 ---
 
+## [1.0.1] - 2026-12-11
+
+緊急修復版（Hotfix）：修復實機常駐 Sidecar 派送預設 `session` 規則時觸發 `agentapi send-message` 旗標互斥導致 100% 喚醒失敗的 P0 缺陷，並補齊 `SKILL.md` 與雙語文件的 `.agents-hub` 執行檔路徑指引。
+
+### Fixed
+- **`agentapi send-message` `--title`／`--as-user` 互斥契約修復（#9、#10）**：
+  - 修正 `src/dispatcher.go` 的 `buildAgentAPIArgs`：在 `TargetMode == "session"` 分支中，`rule.AsUser == true` 時僅傳遞 `--as-user`（及選填 `--model`），嚴禁同時附加 `--title`，徹底解決實機 `agentapi` 回傳 `exit status 1 ("--title cannot be used with --as-user")` 的阻斷問題。
+  - `rule.AsUser == false` 與 `new_conversation` 分支維持傳遞 `--title=<title>`。
+- **旗標互斥契約回歸測試（#9、#10）**：
+  - 更新 `src/cli_test.go` 的 `TestBuildAgentAPIArgsAndDescribe`，並新增 `TestAgentAPISendMessageFlagContract` 驗證全模式／旗標組合的互斥不變數；當本機存在 `agentapi` 時同步驗證 `agentapi send-message --help` 契約，於無 `agentapi` 的 CI 環境自動略過。
+
+### Documentation
+- **`SKILL.md` 與雙語文件 `.agents-hub` 路徑收斂（#11、#12）**：
+  - 比照 `calling-agents` 與 `parsing-sessions`，將 `$HOME\.agents-hub\skills\waking-agents\bin\wake.exe`（與對應 Unix 路徑）列為首選執行檔位置，保留 `.claude`／`.gemini` 備援路徑，並補上 PowerShell 變數呼叫必須加上 `& $WAKE` 的防呆提示。
+  - 更新 `evals/eval-record.json`（新增 `EV-05` 紀錄 `v1.0.1` 契約回歸驗證）與 `CHANGELOG.md`。
+
+---
+
 ## [1.0.0] - 2026-12-11
 
 將 `waking-agents` 推進至可開源交付的 `v1.0.0` 正式版。依據實機取證盤點出的四類摩擦點與缺口，拆分為四個獨立 Issue 與 PR 逐項執行 Red → Green 回歸驗證並全數通過跨平台 CI。

@@ -103,5 +103,33 @@
     },
     "verdict": "ship",
     "rationale": "Provides self-contained open-source onboarding and clean agent instructions without platform lock-in."
+  },
+  {
+    "id": "EV-05",
+    "hypothesis_id": "W5",
+    "change_type": "fix",
+    "eval_method": "regression",
+    "target": "src/dispatcher.go, src/cli_test.go, SKILL.md",
+    "scenario": "Verify default session wakeup (`target_mode=session`, `as_user=true`) respects the `agentapi send-message` mutually exclusive flag contract (`--title` vs. `--as-user`), and verify `SKILL.md` executable path templates cover `.agents-hub` plus PowerShell `& $WAKE` invocation.",
+    "edge_case": true,
+    "assertions": [
+      "`session` mode with `as_user=true` emits `--as-user` (and optional `--model`) and never emits `--title`",
+      "`session` mode with `as_user=false` emits `--title` and omits `--as-user` and `--model`",
+      "`new_conversation` mode retains `--title` (and optional `--model`)",
+      "Contract test verifies mutual exclusion across all mode/flag combinations and optionally validates local `agentapi send-message --help` without failing CI runners lacking `agentapi`",
+      "`SKILL.md` lists `.agents-hub` primary executable path with `.claude`/`.gemini` fallbacks, notes PowerShell `& $WAKE` invocation, and passes `lint_skill.py` with 0 errors"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 2,
+      "notes": "Baseline v1.0.0 unconditionally appended `--title=<title>` before `--as-user`, causing real `agentapi send-message` dispatches in default `session` (`as_user=true`) mode to fail with exit status 1 (`--title cannot be used with --as-user`); `SKILL.md` omitted the `.agents-hub` install path and PowerShell `&` call operator tip."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 2,
+      "notes": "Candidate v1.0.1 passed `TestBuildAgentAPIArgsAndDescribe` and `TestAgentAPISendMessageFlagContract` (including live local `agentapi send-message --help` verification), `go vet ./...`, and `go test -race -cover ./...` (79.4% statement coverage across Ubuntu + Windows CI); `SKILL.md` passed `lint_skill.py` with 0 errors."
+    },
+    "verdict": "ship",
+    "rationale": "Eliminates a 100% dispatch failure on default session `--as-user=true` wakeups and aligns skill executable path discovery across `.agents-hub`, `.claude`, and `.gemini` installations."
   }
 ]
