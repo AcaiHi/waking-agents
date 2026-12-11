@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,18 +69,62 @@ func resolveAgentAPIBinary() (string, []string) {
 			continue
 		}
 		if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(c), ".bat") {
-			if data, readErr := os.ReadFile(c); readErr == nil {
-				if m := batExePattern.FindSubmatch(data); len(m) == 2 {
-					directExe := string(m[1])
-					if _, statErr := os.Stat(directExe); statErr == nil {
-						return directExe, []string{"agentapi"}
-					}
-				}
-			}
+			return unwrapBatWrapper(c)
 		}
 		return c, nil
 	}
 	return "agentapi", nil
+}
+
+// unwrapBatWrapper inspects a Windows agentapi.bat shim to invoke language_server.exe directly.
+// If unwrapping fails, it logs an explicit warning before falling back to the .bat wrapper.
+func unwrapBatWrapper(batPath string) (string, []string) {
+	data, err := os.ReadFile(batPath)
+	if err != nil {
+		log.Printf("warn: failed to read %s (%v); falling back to .bat wrapper (multi-line prompts may be mangled by cmd.exe)", batPath, err)
+		return batPath, nil
+	}
+	m := batExePattern.FindSubmatch(data)
+	if len(m) != 2 {
+		log.Printf("warn: failed to unwrap %s (pattern '\"<path>.exe\" agentapi' not found); falling back to .bat wrapper (multi-line prompts may be mangled by cmd.exe)", batPath)
+		return batPath, nil
+	}
+	directExe := string(m[1])
+	if _, statErr := os.Stat(directExe); statErr != nil {
+		log.Printf("warn: unwrapped target %s from %s does not exist (%v); falling back to .bat wrapper", directExe, batPath, statErr)
+		return batPath, nil
+	}
+	return directExe, []string{"agentapi"}
+}
+
+func buildAgentAPIArgs(prefix []string, rule Rule, renderedPrompt string) ([]string, error) {
+	args := append([]string(nil), prefix...)
+	title := strings.TrimSpace(rule.Name)
+	if title == "" {
+		title = "Agent Wakeup: " + rule.ID
+	}
+
+	switch rule.TargetMode {
+	case "new_conversation":
+		args = append(args, "new-conversation", "--title="+title)
+		if strings.TrimSpace(rule.Model) != "" {
+			args = append(args, "--model="+strings.TrimSpace(rule.Model))
+		}
+		args = append(args, "--", renderedPrompt)
+	default: // "session"
+		if strings.TrimSpace(rule.SessionID) == "" {
+			return nil, fmt.Errorf("rule %s has empty session_id", rule.ID)
+		}
+		args = append(args, "send-message", "--title="+title)
+		if rule.AsUser {
+			args = append(args, "--as-user")
+			if strings.TrimSpace(rule.Model) != "" {
+				args = append(args, "--model="+strings.TrimSpace(rule.Model))
+			}
+		}
+		args = append(args, "--", strings.TrimSpace(rule.SessionID), renderedPrompt)
+	}
+	return args, nil
 }
 
 func (d *AgentAPIDispatcher) Describe() string {
@@ -97,31 +142,9 @@ func (d *AgentAPIDispatcher) Dispatch(ctx context.Context, rule Rule, renderedPr
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	args := append([]string(nil), d.PrefixArgs...)
-	title := strings.TrimSpace(rule.Name)
-	if title == "" {
-		title = "Agent Wakeup: " + rule.ID
-	}
-
-	switch rule.TargetMode {
-	case "new_conversation":
-		args = append(args, "new-conversation", "--title="+title)
-		if strings.TrimSpace(rule.Model) != "" {
-			args = append(args, "--model="+strings.TrimSpace(rule.Model))
-		}
-		args = append(args, "--", renderedPrompt)
-	default: // "session"
-		if strings.TrimSpace(rule.SessionID) == "" {
-			return DispatchResult{}, fmt.Errorf("rule %s has empty session_id", rule.ID)
-		}
-		args = append(args, "send-message", "--title="+title)
-		if rule.AsUser {
-			args = append(args, "--as-user")
-			if strings.TrimSpace(rule.Model) != "" {
-				args = append(args, "--model="+strings.TrimSpace(rule.Model))
-			}
-		}
-		args = append(args, "--", strings.TrimSpace(rule.SessionID), renderedPrompt)
+	args, err := buildAgentAPIArgs(d.PrefixArgs, rule, renderedPrompt)
+	if err != nil {
+		return DispatchResult{}, err
 	}
 
 	cmd := exec.CommandContext(runCtx, d.ExePath, args...)
@@ -129,7 +152,7 @@ func (d *AgentAPIDispatcher) Dispatch(ctx context.Context, rule Rule, renderedPr
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	combined := strings.TrimSpace(strings.TrimSpace(stdout.String()) + "\n" + strings.TrimSpace(stderr.String()))
 	combined = strings.TrimSpace(combined)
 	if err != nil {
