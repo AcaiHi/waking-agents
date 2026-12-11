@@ -115,7 +115,9 @@
 不透過 Agent 也能直接在終端機操作。所有子命令皆支援把旗標放在位置參數前面或後面：
 
 ```bash
-WAKE=~/.claude/skills/waking-agents/bin/wake   # Windows 為 wake.exe
+# 優先使用 .agents-hub，未安裝時改用 ~/.claude 或 ~/.gemini/config
+WAKE="$HOME/.agents-hub/skills/waking-agents/bin/wake"   # Windows 為 wake.exe
+# PowerShell 呼叫變數時請加上 `&` 運算子：& $WAKE status
 
 # 1. 初次安裝 Sidecar manifest 與查詢狀態 / 版本
 $WAKE --version
@@ -173,7 +175,7 @@ Windows（amd64）、macOS（Apple Silicon arm64 / Intel amd64）與 Linux（amd
 waking-agents/
 ├── README.md              繁體中文使用與設計說明
 ├── README.en.md           English documentation
-├── CHANGELOG.md           從 v0.1.0 到 v1.0.0 的完整演進歷程
+├── CHANGELOG.md           從 v0.1.0 到 v1.0.1 的完整演進歷程
 ├── LICENSE                MIT License
 ├── SKILL.md               給 Agent 載入的核心指令規格與安全邊界
 ├── sidecar.example.json   Antigravity Sidecar manifest 範本
@@ -199,22 +201,22 @@ waking-agents/
 
 ### 方式一：從 GitHub Releases 直接下載執行檔（免安裝 Go）
 
-1. 下載此 skill 到你的技能目錄：
+1. 下載此 skill 到你的技能目錄（例如 `~/.agents-hub/skills/waking-agents`、`~/.claude/skills/waking-agents` 或 `~/.gemini/config/skills/waking-agents`）：
    ```bash
-   git clone https://github.com/AcaiHi/waking-agents.git ~/.claude/skills/waking-agents
+   git clone https://github.com/AcaiHi/waking-agents.git ~/.agents-hub/skills/waking-agents
    ```
-2. 前往 [Releases](https://github.com/AcaiHi/waking-agents/releases) 下載對應作業系統的二進位檔，放入 `~/.claude/skills/waking-agents/bin/wake`（Windows 為 `wake.exe`）。
+2. 前往 [Releases](https://github.com/AcaiHi/waking-agents/releases) 下載對應作業系統的二進位檔，放入 `<skill-dir>/bin/wake`（Windows 為 `wake.exe`）。
 3. 執行一次註冊 Sidecar manifest，接著到 Antigravity Automations Dashboard 啟用 **`Agent Wakeup`**：
    ```bash
-   ~/.claude/skills/waking-agents/bin/wake install-sidecar
+   ~/.agents-hub/skills/waking-agents/bin/wake install-sidecar
    ```
 
 ### 方式二：從原始碼自行編譯（需 Go 1.24+）
 
 ```bash
-git clone https://github.com/AcaiHi/waking-agents.git ~/.claude/skills/waking-agents
-cd ~/.claude/skills/waking-agents/src
-go build -ldflags "-s -w -X main.version=v1.0.0" -o ../bin/wake.exe .   # macOS / Linux 省略 .exe
+git clone https://github.com/AcaiHi/waking-agents.git ~/.agents-hub/skills/waking-agents
+cd ~/.agents-hub/skills/waking-agents/src
+go build -ldflags "-s -w -X main.version=v1.0.1" -o ../bin/wake.exe .   # macOS / Linux 省略 .exe
 
 # 註冊 Sidecar manifest（不改動 config.json）
 ../bin/wake.exe install-sidecar

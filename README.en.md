@@ -82,7 +82,9 @@ Measured on Intel Core i7-14700F (Windows amd64, Go 1.24). Reproduce via `cd src
 All subcommands accept flags either before or after positional arguments:
 
 ```bash
-WAKE=~/.claude/skills/waking-agents/bin/wake   # wake.exe on Windows
+# Primary path under .agents-hub (fallback to ~/.claude or ~/.gemini/config if not using .agents-hub)
+WAKE="$HOME/.agents-hub/skills/waking-agents/bin/wake"   # wake.exe on Windows
+# In PowerShell, prefix variable invocation with `&`: & $WAKE status
 
 # 1. Version, Sidecar manifest setup, and health check
 $WAKE --version
@@ -137,7 +139,7 @@ Rules default to `--once=true` and auto-disable immediately after the first succ
 waking-agents/
 ├── README.md              Traditional Chinese guide
 ├── README.en.md           English guide (this file)
-├── CHANGELOG.md           Full evolution history (v0.1.0 -> v1.0.0)
+├── CHANGELOG.md           Full evolution history (v0.1.0 -> v1.0.1)
 ├── LICENSE                MIT License
 ├── SKILL.md               Agent skill definition & cross-platform path guide
 ├── sidecar.example.json   Sample Antigravity Sidecar manifest
@@ -163,22 +165,22 @@ waking-agents/
 
 ### Option 1: Prebuilt Binary from GitHub Releases (No Go Required)
 
-1. Clone into your agent skills directory:
+1. Clone into your agent skills directory (e.g., `~/.agents-hub/skills/waking-agents`, `~/.claude/skills/waking-agents`, or `~/.gemini/config/skills/waking-agents`):
    ```bash
-   git clone https://github.com/AcaiHi/waking-agents.git ~/.claude/skills/waking-agents
+   git clone https://github.com/AcaiHi/waking-agents.git ~/.agents-hub/skills/waking-agents
    ```
-2. Download the binary for your OS/arch from [GitHub Releases](https://github.com/AcaiHi/waking-agents/releases) and place it at `~/.claude/skills/waking-agents/bin/wake` (`wake.exe` on Windows).
+2. Download the binary for your OS/arch from [GitHub Releases](https://github.com/AcaiHi/waking-agents/releases) and place it at `<skill-dir>/bin/wake` (`wake.exe` on Windows).
 3. Register the Sidecar manifest and enable **`Agent Wakeup`** once in Antigravity Automations Dashboard:
    ```bash
-   ~/.claude/skills/waking-agents/bin/wake install-sidecar
+   ~/.agents-hub/skills/waking-agents/bin/wake install-sidecar
    ```
 
 ### Option 2: Build from Source (Go 1.24+)
 
 ```bash
-git clone https://github.com/AcaiHi/waking-agents.git ~/.claude/skills/waking-agents
-cd ~/.claude/skills/waking-agents/src
-go build -ldflags "-s -w -X main.version=v1.0.0" -o ../bin/wake .   # append .exe on Windows
+git clone https://github.com/AcaiHi/waking-agents.git ~/.agents-hub/skills/waking-agents
+cd ~/.agents-hub/skills/waking-agents/src
+go build -ldflags "-s -w -X main.version=v1.0.1" -o ../bin/wake .   # append .exe on Windows
 
 # Register Sidecar manifest (does not touch config.json)
 ../bin/wake install-sidecar

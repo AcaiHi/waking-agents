@@ -12,20 +12,26 @@ description: 讓 Agent 透過內建 Go 工具 wake 搭配常駐 Sidecar（Agent 
 在呼叫前，先依作業系統取得完整執行檔路徑（避免在專案根目錄執行相對路徑 `bin/wake` 失敗）：
 
 ```powershell
-# PowerShell (Windows)
-$WAKE = "$env:USERPROFILE\.claude\skills\waking-agents\bin\wake.exe"
-# 若透過 Antigravity 技能目錄安裝：
+# PowerShell (Windows)：優先使用 .agents-hub，若未安裝則依序回退 .claude / .gemini
+$WAKE = "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe"
+# 備援路徑：
+# $WAKE = "$env:USERPROFILE\.claude\skills\waking-agents\bin\wake.exe"
 # $WAKE = "$env:USERPROFILE\.gemini\config\skills\waking-agents\bin\wake.exe"
+
+# 注意：PowerShell 以變數呼叫執行檔時，必須加上呼叫運算子 `&`（不可直接寫 `$WAKE status`）：
+& $WAKE status
 ```
 
 ```bash
-# Bash / Zsh (macOS / Linux)
-WAKE="$HOME/.claude/skills/waking-agents/bin/wake"
-# 若透過 Antigravity 技能目錄安裝：
+# Bash / Zsh (macOS / Linux)：優先使用 .agents-hub，若未安裝則依序回退 .claude / .gemini
+WAKE="$HOME/.agents-hub/skills/waking-agents/bin/wake"
+# 備援路徑：
+# WAKE="$HOME/.claude/skills/waking-agents/bin/wake"
 # WAKE="$HOME/.gemini/config/skills/waking-agents/bin/wake"
 ```
 
-所有子命令皆支援將旗標放在位置參數之前或之後（例如 `wake remove <rule-id> --home <dir>` 與 `wake remove --home <dir> <rule-id>` 皆有效）。
+- **PowerShell 防呆提示**：透過變數 `$WAKE` 呼叫任何子命令時務必加上 `&`（例如 `& $WAKE status`、`& $WAKE add ...`）；Bash / Zsh 則以 `"$WAKE" status` 呼叫。
+- 所有子命令皆支援將旗標放在位置參數之前或之後（例如 `wake remove <rule-id> --home <dir>` 與 `wake remove --home <dir> <rule-id>` 皆有效）。
 
 ## 預設路線與逃生口
 
