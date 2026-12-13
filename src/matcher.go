@@ -306,6 +306,18 @@ func parseKeyValueSpecs(inputs []string, label string) (map[string]string, error
 	return out, nil
 }
 
+func isGCSRuleOrEnvelope(r Rule, env EventEnvelope) bool {
+	return r.EffectiveSource() == "gcs" || strings.EqualFold(strings.TrimSpace(env.Source), "gcs")
+}
+
+func isGCSExactObject(r Rule) bool {
+	if r.ConnectorConfig == nil {
+		return false
+	}
+	v, ok := r.ConnectorConfig["exact_object"].(bool)
+	return ok && v
+}
+
 // MatchEvent checks whether an EventEnvelope satisfies the rule's --on and --filter criteria.
 func MatchEvent(r Rule, env EventEnvelope) bool {
 	if !matchEventOn(r.On, env.EventType) {
@@ -315,11 +327,40 @@ func MatchEvent(r Rule, env EventEnvelope) bool {
 		return true
 	}
 
+	isGCS := isGCSRuleOrEnvelope(r, env)
+	exactGCSObject := isGCSExactObject(r)
+
 	var payloadMap map[string]any
 	payloadParsed := false
 	for k, want := range r.Filter {
+		if isGCS && k == "prefix" {
+			got, ok := lookupEnvelopeValue(env, "object", &payloadMap, &payloadParsed)
+			if !ok {
+				got, ok = lookupEnvelopeValue(env, "name", &payloadMap, &payloadParsed)
+			}
+			if !ok {
+				got, ok = lookupEnvelopeValue(env, "prefix", &payloadMap, &payloadParsed)
+			}
+			if !ok || !matchFilterPrefix(got, want) {
+				return false
+			}
+			continue
+		}
+
 		got, ok := lookupEnvelopeValue(env, k, &payloadMap, &payloadParsed)
-		if !ok || !matchFilterValue(got, want) {
+		if !ok && isGCS && k == "object" {
+			got, ok = lookupEnvelopeValue(env, "name", &payloadMap, &payloadParsed)
+		}
+		if !ok {
+			return false
+		}
+		if isGCS && k == "object" && !exactGCSObject && strings.HasSuffix(want, "/") {
+			if !matchFilterPrefix(got, want) {
+				return false
+			}
+			continue
+		}
+		if !matchFilterValue(got, want) {
 			return false
 		}
 	}
@@ -445,20 +486,46 @@ func lookupDotPath(root map[string]any, path string) (any, bool) {
 	return cur, true
 }
 
+func matchScalarFilter(actual, want string) bool {
+	if strings.HasSuffix(want, "*") {
+		return strings.HasPrefix(actual, strings.TrimSuffix(want, "*"))
+	}
+	return actual == want
+}
+
 func matchFilterValue(got any, want string) bool {
 	if got == nil {
 		return false
 	}
 	if arr, ok := got.([]any); ok {
 		for _, elem := range arr {
-			if s, ok := scalarToString(elem); ok && s == want {
+			if s, ok := scalarToString(elem); ok && matchScalarFilter(s, want) {
 				return true
 			}
 		}
 		return false
 	}
 	if s, ok := scalarToString(got); ok {
-		return s == want
+		return matchScalarFilter(s, want)
+	}
+	return false
+}
+
+func matchFilterPrefix(got any, want string) bool {
+	if got == nil {
+		return false
+	}
+	prefix := strings.TrimSuffix(want, "*")
+	if arr, ok := got.([]any); ok {
+		for _, elem := range arr {
+			if s, ok := scalarToString(elem); ok && strings.HasPrefix(s, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	if s, ok := scalarToString(got); ok {
+		return strings.HasPrefix(s, prefix)
 	}
 	return false
 }

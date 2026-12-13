@@ -316,7 +316,7 @@ func (rw *ruleWatcher) flush() {
 	rw.onTrigger(rw.rule, changes, now)
 }
 
-// Daemon coordinates hot-reloading rules, managing active watchers, EventBus, IPC server, and heartbeat.
+// Daemon coordinates hot-reloading rules, managing active watchers, EventBus, ConnectorSupervisor, IPC server, and heartbeat.
 type Daemon struct {
 	Store        *Store
 	Dispatcher   Dispatcher
@@ -324,12 +324,14 @@ type Daemon struct {
 	ListenAddr   string
 	Bus          *EventBus
 	IPC          *IPCServer
+	Supervisor   *ConnectorSupervisor
 
 	startedAt time.Time
 	syncMu    sync.Mutex
 	mu        sync.Mutex
 	watchers  map[string]*ruleWatcher
 	wg        sync.WaitGroup
+	syncCh    chan struct{}
 }
 
 func NewDaemon(store *Store, dispatcher Dispatcher, pollInterval time.Duration) *Daemon {
@@ -342,10 +344,26 @@ func NewDaemon(store *Store, dispatcher Dispatcher, pollInterval time.Duration) 
 		PollInterval: pollInterval,
 		startedAt:    time.Now(),
 		watchers:     map[string]*ruleWatcher{},
+		syncCh:       make(chan struct{}, 1),
 	}
 	d.Bus = NewEventBus(store, dispatcher, &d.wg)
-	d.Bus.onDispatch = d.writeHeartbeat
+	d.Supervisor = NewConnectorSupervisor(store, d.Bus)
+	d.Supervisor.onRuleError = d.recordRuleError
+	d.Bus.onDispatch = d.handleBusDispatch
 	return d
+}
+
+func (d *Daemon) handleBusDispatch() {
+	d.writeHeartbeat()
+	if d.Supervisor != nil {
+		d.Supervisor.StopCompletedOnce(d.Bus)
+	}
+	if d.syncCh != nil {
+		select {
+		case d.syncCh <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (d *Daemon) Run(ctx context.Context) error {
@@ -357,6 +375,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.Bus != nil {
 		d.Bus.SetContext(ctx)
 	}
+	if d.Supervisor != nil {
+		d.Supervisor.SetContext(ctx)
+	}
 	ipc, err := NewIPCServer(d.Store, d.Bus, d.ListenAddr, d.activeRuleCount)
 	if err != nil {
 		return err
@@ -364,6 +385,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	ipc.SetBeforeIngest(func() {
 		d.syncRules(ctx)
 	})
+	d.registerConnectorRoutes(ipc)
 	if err := ipc.Start(); err != nil {
 		return err
 	}
@@ -385,6 +407,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			d.shutdown()
 			return nil
+		case <-d.syncCh:
+			d.syncRules(ctx)
 		case <-pollTicker.C:
 			d.syncRules(ctx)
 		case <-hbTicker.C:
@@ -429,6 +453,9 @@ func (d *Daemon) syncRules(ctx context.Context) {
 
 	if d.Bus != nil {
 		d.Bus.SyncRules(nonFSRules)
+	}
+	if d.Supervisor != nil {
+		d.Supervisor.Reconcile(ctx, nonFSRules)
 	}
 
 	d.mu.Lock()
@@ -610,6 +637,9 @@ func (d *Daemon) shutdown() {
 
 	for _, rw := range list {
 		rw.stop()
+	}
+	if d.Supervisor != nil {
+		d.Supervisor.Shutdown()
 	}
 	if d.Bus != nil {
 		d.Bus.Shutdown()
