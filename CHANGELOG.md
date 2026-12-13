@@ -1,6 +1,40 @@
 # Changelog
 
-本檔案記錄 `waking-agents`（`wake`）從事件驅動構想落地、品牌重塑，到完成開源工程化演化（獨立 Sidecar 安裝器、旗標解析修復、高覆蓋率回歸測試與日誌輪轉治理）的完整演進與設計取捨。
+本檔案記錄 `waking-agents`（`wake`）從本機檔案事件驅動核心落地、開源工程化演化，到升級為可插拔事件匯流排與 Connector Framework（`v2.0.0`）的完整演進與設計取捨。
+
+---
+
+## [2.0.0] - 2026-12-13
+
+架構重大升級：將 `waking-agents` 從純本機檔案監聽器擴充為**可插拔事件匯流排與 Connector Framework（#13）**，同時維持既有 `v1` `rules.json` 與 `fs` 監聽行為 100% 向後相容，並將官方外部來源拆入獨立 `connectors/` Go Module，保持主程式 `src/go.mod` 零重量級框架膨脹。
+
+### Added
+
+- **Phase 1 — 核心 Event Bus、v1 相容 Schema 與受保護本機推流 `wake emit`（#15）**：
+  - 新增統一事件信封 `EventEnvelope`（`id`、`source`、`event_type`、`dedupe_key`、`timestamp`、`actor`、`title`、`url`、`summary`、`payload`、`meta`）與事件匯流排 `EventBus`（`src/event.go`）。
+  - 實作廣播入口 `EventBus.Ingest`（供 `wake emit` 使用）與單規則隔離入口 `EventBus.IngestRule`（供 Connector 與 Webhook 使用，絕不跨規則誤播）。
+  - 實作通用 `--on <event_type,...>`（支援精確與前綴萬用字元 `pr.*`）與 `--filter key=val`（AND 邏輯、點分巢狀路徑 `payload.*` / `meta.*`、JSON 陣列元素比對）匹配器，以及每條規則隔離的上限 10,000 筆滑動 `dedupe_key` 去重窗（預設 `60s`，`0s` 停用）。
+  - 新增 UTF-8 rune 安全截斷之 `{{event.id}}`、`{{event.source}}`、`{{event.type}}`、`{{event.actor}}`、`{{event.title}}`（256 runes）、`{{event.url}}`、`{{event.summary}}`（1,000 runes）、`{{event.payload}}`（2,000 runes）、`{{event.meta.<key>}}`（256 runes）樣板變數，並限制完整渲染 Prompt 上限為 8,000 runes。
+  - 新增 `--secret-env` 憑證隔離驗證，拒絕含 `=`、空白或已知明文 Token 前綴（如 `ghp_`、`github_pat_`、`sk-`、`xoxb-` 等）之輸入，確保 `rules.json` 與 `events.jsonl` 永不落地明文秘密。
+  - 新增僅綁定 `127.0.0.1` 的受保護本機 IPC HTTP 伺服器（`src/ipc.go`，先以 `0600` 原子寫入 32-byte 隨機 `daemon.token`，監聽成功後再寫入 `daemon.addr`），提供 `GET /v1/health`、`POST /v1/emit` 與 `wake emit` CLI（支援 `--payload-file -` 讀取 stdin，45 秒逾時並回報真實 `dispatched`/`deduped`/`cooldown_deferred`/`debounced`/`error` 狀態）。
+- **Phase 2 — Out-of-process Stdio NDJSON Connector Supervisor 與官方 GitHub / GCS Connectors（#17）**：
+  - 新增 Out-of-process Connector Supervisor（`src/supervisor.go`），依序自 `<home>/connectors.json`、`<home>/connectors/wake-source-<name>[.exe]` 與 `PATH` 探索執行檔，透過 stdin 下發規則設定與執行期記憶體解析之 `secret`，自 stdout 讀取 2 MiB 上限 NDJSON 事件信封並經 `EventBus.IngestRule` 精準投遞，將 stderr 統一收錄於 daemon 日誌。
+  - 缺失或空值 `SecretEnv` 時阻擋啟動並寫入僅含變數名稱的 `last_error` 防止 crash-loop；異常退出採 `1s -> 60s` 指數退避重啟；優雅關閉採獨立 `procCtx` 關閉 stdin、等待 `ioWG.Wait()` 排空後再執行 `cmd.Wait()`，確保 Windows 與 `-race` 零競態。
+  - 新增 `wake connectors list` 與 `wake connectors test <name>`（支援 `--rule`、`--on`、`--filter`、`--secret-env`、`--timeout`、`--json`）子命令。
+  - 新增獨立 Go Module `connectors/`（`wake-connectors`，不污染 `src/go.mod`），交付純 Go stdlib 實作之 `wake-source-github`（PR / Issue / Issue Comment / Check Run、ETag 快取、`emit_initial=false`、預設忽略 Bot actor）與 `wake-source-gcs`（`gs://` 物件建立與 generation/metageneration 異動追蹤），並納入 CI 與四平台 Release 管線。
+- **Phase 3 — Loopback Webhook Gateway 與 Discord Gateway Connector（#19）**：
+  - 與主 IPC 共用 HTTP 核心實作 Loopback Webhook Gateway（`src/webhook.go`，支援選用獨立 `--webhook-addr`），提供 `POST /v1/webhooks/{rule_id}` 與 `POST /webhooks/{rule_id}`。
+  - 採 Fail-closed 每規則獨立憑證驗證（`--webhook` 至少須搭配 `--webhook-token-env` Bearer 或 `--webhook-hmac-env` HMAC-SHA256 `X-Hub-Signature-256`，拒絕空環境變數與 `daemon.token` 旁路），支援 `X-GitHub-Event` / `X-GitHub-Delivery` 事件正規化並嚴格經 `EventBus.IngestRule` 投遞。
+  - 於 `connectors/` 新增 `wake-source-discord`（僅引入單一輕量 `github.com/coder/websocket`），實作 Discord Gateway v10 生命週期（Hello / Identify / Heartbeat / ACK、Missed-ACK 殭屍連線重連、Resume op 6、Reconnect op 7、Invalid Session op 9），並內建不可關閉的 `self_bot_id` 與 `author.bot` 自我觸發過濾（涵蓋 `MESSAGE_CREATE` 與 `THREAD_CREATE`）。
+- **Phase 4 — 協議規格、雙語文件、UML 流程圖與 Fresh Eval**：
+  - 新增 `docs/connector-protocol.md` 完整規範 Stdio NDJSON 與 Webhook 接入契約，隨附約 30 行可執行 Python Stdio NDJSON Connector 範例。
+  - 更新中英文雙版 `actflow --theme clean --strict-uml`（0 warnings）架構流程圖（`docs/diagrams/architecture-{zh,en}.{yaml,svg,png}`）。
+  - 對標 `AcaiHi/parsing-sessions` 重寫雙語 `README.md` 與 `README.en.md`、更新 `SKILL.md` 通過 `lint_skill.py`（0 errors），並完成 `evals/evals.json` 與無上下文 Fresh Eval（`evals/eval-record.json`）。
+
+### Changed
+
+- `rules.json` 新增選填 v2 欄位（`source`、`on`、`filter`、`dedupe_window`、`secret_env`、`webhook`、`connector_config`），舊版無 `source` 規則自動視為 `fs`；`once` 規則若派送失敗會回滾 `inFlightOnce` 並套用 10 秒退避重試。
+- `wake list` 與 `wake logs` 依規則來源動態顯示 `source`、`on`、`filter`、`secret_env`、`webhook` 與 `event_id`；`src/` 擴充至 43 項頂層 `-race` 測試（69.9% 覆蓋率），`connectors/` 4 套件達 74.0%–83.0% 覆蓋率，既有 `fs` 微基準維持無退化。
 
 ---
 

@@ -131,5 +131,135 @@
     },
     "verdict": "ship",
     "rationale": "Eliminates a 100% dispatch failure on default session `--as-user=true` wakeups and aligns skill executable path discovery across `.agents-hub`, `.claude`, and `.gemini` installations."
+  },
+  {
+    "id": "EV-06",
+    "hypothesis_id": "W6",
+    "change_type": "guard",
+    "eval_method": "regression",
+    "target": "src/store.go, src/watcher.go, src/event.go, src/dispatcher.go",
+    "scenario": "v1 `rules.json` backward compatibility (`version: 1`, `fs` rule omitting `source`) loaded and triggered cleanly in live `wake daemon` against mock `agentapi`.",
+    "edge_case": true,
+    "assertions": [
+      "`rules.json` with `version: 1` and `fs` rule omitting `source` loads as an active `fs` rule without manual migration",
+      "Non-matching files are ignored while matching `*.pdf` triggers dispatch via `agentapi send-message --as-user -- <session> <prompt>` without `--title`",
+      "`once: true` flips `enabled` to `false`, increments `triggered_count` to 1, and records the event in `events.jsonl`"
+    ],
+    "baseline_result": {
+      "status": "pass",
+      "steps": 1,
+      "notes": "Baseline v1.0.1 natively handled fs-only `rules.json` (`version: 1`) without a `source` field."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 3,
+      "notes": "Candidate v2.0.0 loaded v1 `rules.json` (`version: 1`, no `source` field) as active `fs` rule (`daemon_running: true`, `active_rules: 1`), ignored `notes.txt`, triggered on `paper1.pdf` via mock `agentapi` (`send-message --as-user -- sess-v1-compat ...`), flipped `enabled=false` (`triggered_count: 1`, `last_status: ok`), and recorded `events.jsonl`."
+    },
+    "verdict": "ship",
+    "rationale": "Preserves 100% backward compatibility for existing v1 Sidecar rules without breaking the v1.0.1 `agentapi --as-user` contract."
+  },
+  {
+    "id": "EV-07",
+    "hypothesis_id": "W7",
+    "change_type": "extract",
+    "eval_method": "baseline_vs_treatment",
+    "target": "src/ipc.go, src/event.go, src/matcher.go, src/main.go",
+    "scenario": "`wake emit --payload-file -` via Loopback IPC (`127.0.0.1` + `daemon.token` / `daemon.addr`), sliding `dedupe_key` deduplication, UTF-8 rune-safe `{{event.*}}` rendering, and `--secret-env` plaintext token rejection.",
+    "edge_case": true,
+    "assertions": [
+      "Loopback IPC binds `127.0.0.1` with 64-hex-char `daemon.token` and rejects unauthenticated `POST /v1/emit` with HTTP 401",
+      "`--secret-env` rejects plaintext token prefixes (`ghp_`, `github_pat_`, `sk-`, `xoxb-`), `=`, and whitespace while storing only env var names in `rules.json`",
+      "Duplicate `dedupe_key` within window returns `status: deduped` without dispatching, while distinct keys dispatch with UTF-8 safe truncation (`title` 256 runes, `summary` 1,000 runes) and 0 plaintext secrets on disk"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 1,
+      "notes": "Baseline v1.0.1 had no `wake emit` subcommand, no loopback IPC server, no EventBus `dedupe_key` window, and no `--secret-env` credential isolation."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 5,
+      "notes": "Candidate v2.0.0 bound loopback `127.0.0.1` with 64-char `daemon.token`, returned HTTP 401 on unauthenticated `POST /v1/emit`, rejected all 6 invalid `--secret-env` inputs (exit 1), dispatched first stdin payload (`dedupe-key=build-42`) with CJK rune-safe truncation (`title` 256 runes, `summary` 1,000 runes ending `...[truncated]`), deduplicated repeat `build-42` (`status: deduped`), dispatched `build-43`, and left 0 secrets in `rules.json` and `events.jsonl`."
+    },
+    "verdict": "ship",
+    "rationale": "Enables authenticated local script push events with deterministic deduplication, prompt-bloat protection, and strict credential isolation."
+  },
+  {
+    "id": "EV-08",
+    "hypothesis_id": "W8",
+    "change_type": "extract",
+    "eval_method": "baseline_vs_treatment",
+    "target": "src/supervisor.go, src/main.go, docs/connector-protocol.md",
+    "scenario": "Extract the 32-line Python Stdio NDJSON connector from `docs/connector-protocol.md`, register via `<temp-home>/connectors.json`, run `wake connectors list` and `wake connectors test`, and verify live Supervisor NDJSON delivery and stdin-EOF shutdown.",
+    "edge_case": true,
+    "assertions": [
+      "`wake connectors list` discovers registry connector from `<home>/connectors.json` with `origin: registry`",
+      "`wake connectors test custom --on heartbeat.tick --filter env=eval --timeout 3s` captures valid NDJSON `EventEnvelope` + `stderr` and exits 0 cleanly on stdin EOF",
+      "Live `wake daemon` Supervisor spawns the Python connector, delivers `evt_<rule>_1` to mock `agentapi`, and gracefully shuts down the subprocess on `--once` completion"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 1,
+      "notes": "Baseline v1.0.1 had no `wake connectors` subcommand, no `connectors.json` registry, and no Stdio NDJSON Connector Supervisor."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 4,
+      "notes": "Extracted 32-line Python connector from `docs/connector-protocol.md` into `connectors.json`; `wake connectors list` discovered `custom` (`origin: registry`); `wake connectors test custom --timeout 3s --json` captured `evt_test-custom_1` and stderr `started rule=test-custom has_secret=False` then exited 0 in 3.02s; live `wake daemon` Supervisor dispatched `PyTick: Tick #1 seq=evt_w-58a985_1` to mock `agentapi` and logged graceful subprocess stop."
+    },
+    "verdict": "ship",
+    "rationale": "Proves language-agnostic Stdio NDJSON connector onboarding works end-to-end directly from user-facing protocol documentation."
+  },
+  {
+    "id": "EV-09",
+    "hypothesis_id": "W9",
+    "change_type": "extract",
+    "eval_method": "regression",
+    "target": "src/*_test.go, connectors/internal/proto, connectors/cmd/wake-source-{github,gcs,discord}",
+    "scenario": "Run `go vet ./...`, `go test -race -cover ./...`, and `Benchmark*` across `src/` and `connectors/`, plus verify `wake-source-{github,gcs,discord}.exe` stdin-EOF clean exit behavior.",
+    "edge_case": false,
+    "assertions": [
+      "`src/` passes `go vet ./...`, `go test -race -cover ./...`, and all 3 Go benchmarks with 0 regressions",
+      "`connectors/` passes `go vet ./...` and uncached `go test -race -cover ./...` across `proto`, `github`, `gcs`, and `discord`",
+      "`wake-source-{github,gcs,discord}.exe` exit 0 within 3s on stdin EOF after `RuleConfig` (and fail fast exit 1 on empty stdin)"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 1,
+      "notes": "Baseline v1.0.1 had no `connectors/` Go module and no `wake-source-{github,gcs,discord}` connector binaries."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 4,
+      "notes": "`src/` passed `go vet` and `go test -race -cover ./...` at 69.9% statement coverage (31.996s) with Benchmarks (`BenchmarkMatchRuleEvent` ~2.79 us/op, `BenchmarkRenderPrompt` ~2.02 us/op, `BenchmarkStoreLoadRules100` ~0.85 ms/op); `connectors/` passed `go vet` and uncached `go test -race -cover ./...` (`proto` 83.0%, `gcs` 81.6%, `github` 76.5%, `discord` 74.0%); all three connector binaries exited 1 on empty stdin (`empty config line on stdin`) and exited 0 within 3s on `RuleConfig` followed by stdin EOF."
+    },
+    "verdict": "ship",
+    "rationale": "Confirms zero data races, reproducible benchmark stability, and clean stdin-EOF shutdown across both Go modules."
+  },
+  {
+    "id": "EV-10",
+    "hypothesis_id": "W10",
+    "change_type": "guard",
+    "eval_method": "ablation",
+    "target": "src/webhook.go, docs/diagrams/architecture-{zh,en}.yaml, SKILL.md, README*.md",
+    "scenario": "Live Loopback Webhook Gateway fail-closed test (`POST /v1/webhooks/{rule_id}`), `actflow check --strict-uml` on bilingual architecture diagrams, `lint_skill.py`, and repository sanitization/emoji check.",
+    "edge_case": true,
+    "assertions": [
+      "`POST /v1/webhooks/{rule_id}` returns 401 on missing auth, 401 on `daemon.token` bypass attempt, 401 on invalid HMAC, 503 when configured secret env var is unset, and 200 on valid Bearer + `X-Hub-Signature-256`",
+      "`docs/diagrams/architecture-{zh,en}.yaml` both pass `actflow check --strict-uml` with 0 errors and 0 warnings",
+      "`lint_skill.py` reports 0 errors and repo scan reports 0 private paths and 0 emojis"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 1,
+      "notes": "Baseline v1.0.1 had no Loopback Webhook Gateway and only v1 architecture diagrams."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 4,
+      "notes": "Live `POST /v1/webhooks/{rule_id}` returned 401 (unauth), 401 (`daemon.token` bypass), 401 (bad HMAC), 503 (unset `MISSING_WH_SECRET` fail-closed), and 200 (`status: dispatched`, `event_type: pr.opened`) dispatching to mock `agentapi`; `actflow.exe check --strict-uml` passed both `architecture-zh.yaml` and `architecture-en.yaml` (0 errors, 0 warnings); `lint_skill.py` passed with 0 errors (5 informational warnings); repo scan found 0 private paths and 0 emojis."
+    },
+    "verdict": "ship",
+    "rationale": "Verifies fail-closed webhook security isolation alongside strict UML, skill-lint, and open-source sanitization gates."
   }
 ]

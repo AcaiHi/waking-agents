@@ -1,63 +1,126 @@
-title: waking-agents Event-Driven Wakeup Workflow
+title: waking-agents v2.0.0 Event Bus & Connector Architecture
 lang: en
 theme: clean
 legend: true
 phases:
   - id: phase_register
-    title: "Phase 1: Rule Registration & Execution Route"
-    subtitle: Agents self-register filesystem triggers through the wake CLI
+    title: "Phase 1: Rule Registration & Secret Isolation"
+    subtitle: Register multi-source rules via wake add, or block once via wake wait
     color: slate
     nodes:
       - type: start
         id: start
       - type: step
-        id: parse_intent
-        label: Parse Watch Conditions and Target Path
-        sub: Set target path, globs, debounce, and mode
+        id: parse_rule
+        label: Parse Rule and Secret Env Vars
+        sub: "Set source, --on, --filter, --secret-env"
       - type: choice
         id: choose_route
-        label: Persistent Sidecar or one-shot wait?
+        label: Persistent Bus or one-shot wait?
         merge: true
         branches:
           - guard: "[Persistent: wake add]"
             nodes:
               - type: step
-                id: write_rules
+                id: persist_rule
                 label: Persist Rule to rules.json
-                sub: "Atomic write guarded by rules.lock"
+                sub: "rules.lock write; 500ms hot-reload"
                 color: teal
           - guard: "[Escape hatch: wake wait]"
             nodes:
               - type: step
                 id: run_wait
-                label: Run One-Shot Blocking Wait
-                sub: "No Sidecar needed; exit 2 on timeout"
+                label: Run One-Shot Local File Wait
+                sub: "No Sidecar; exit 2 on timeout"
                 color: blue
+              - type: end
+                id: wait_end
 
-  - id: phase_watch
-    title: "Phase 2: Agent Wakeup Sidecar Watch Pipeline"
-    subtitle: Single persistent Sidecar survives restarts and hot-reloads rules
+  - id: phase_ingest
+    title: "Phase 2: Multi-Source Ingestion & Route Isolation"
+    subtitle: Four ingestion channels feed the bus with per-rule vs broadcast isolation
     color: teal
     nodes:
+      - type: fork
+        id: ingest_sources
+        label: Run Enabled Event Sources in Parallel
+        note:
+          side: right
+          text: "github / gcs / discord / Python\n1s..60s backoff; stdin 3s graceful stop"
+        branches:
+          - label: fsnotify
+            nodes:
+              - type: step
+                id: watch_fs
+                label: Watch Local Files and Dirs
+                sub: "Parent watch + dynamic subtrees"
+                color: teal
+              - type: step
+                id: filter_fs
+                label: Filter Temp Noise and Coalesce
+                sub: "Ignore *.tmp/~*/.git; batch bursts"
+                color: slate
+          - label: Stdio NDJSON
+            nodes:
+              - type: step
+                id: spawn_connector
+                label: Spawn Connector Subprocess
+                sub: "connectors.json > dir > PATH"
+                color: teal
+              - type: step
+                id: ingest_stdio
+                label: Read NDJSON and Isolate Route
+                sub: "Route via IngestRule (2 MiB cap)"
+                color: blue
+          - label: Webhook Gateway
+            nodes:
+              - type: step
+                id: verify_webhook
+                label: Verify Loopback Webhook Auth
+                sub: "Bearer + HMAC X-Hub-Signature-256"
+                color: amber
+              - type: step
+                id: ingest_webhook
+                label: Normalize and Isolate Route
+                sub: "Map GitHub; IngestRule (no daemon.token)"
+                color: blue
+          - label: wake emit IPC
+            nodes:
+              - type: step
+                id: verify_ipc
+                label: Verify Loopback IPC Push
+                sub: "127.0.0.1 + 0600 daemon.token"
+                color: slate
+              - type: step
+                id: ingest_broadcast
+                label: Broadcast to Matching Rules
+                sub: "EventBus.Ingest across non-fs rules"
+                color: blue
+
+  - id: phase_bus
+    title: "Phase 3: Event Bus Matching, Dedupe & Safe Render"
+    subtitle: Normalize EventEnvelope, enforce sliding dedupe, and truncate UTF-8 safely
+    color: blue
+    nodes:
       - type: step
-        id: reload_watchers
-        label: Reload Rules and Attach Watchers
-        sub: Single-file parent watch + recursive subtrees
+        id: match_event
+        label: Match Event Type and Filters
+        sub: "--on (* wildcard) and --filter AND"
+        color: blue
+      - type: step
+        id: dedupe_coalesce
+        label: Deduplicate and Coalesce Bursts
+        sub: "60s dedupe_key window + cooldown"
         color: teal
       - type: step
-        id: filter_debounce
-        label: Filter Temp Noise and Coalesce Events
-        sub: Ignore *.tmp/~*/.git; hold events during cooldown
-        color: slate
-      - type: step
         id: render_prompt
-        label: Render Prompt Template and Change List
-        sub: "Expand {{events}}, {{count}}, {{path}}, {{time}}"
-        color: blue
+        label: Render Template with Rune Caps
+        sub: "Title 256 / summary 1k / payload 2k / 8k"
+        color: slate
 
   - id: phase_dispatch
-    title: "Phase 3: Cross-Session Dispatch & Hygiene"
-    subtitle: Unwrap Windows .bat shim safely and maintain bounded logs
+    title: "Phase 4: Cross-Session Dispatch & Governance"
+    subtitle: Unwrap Windows .bat safely, rotate audit logs, and isolate secrets
     color: charcoal
     nodes:
       - type: choice
@@ -69,23 +132,23 @@ phases:
             nodes:
               - type: step
                 id: wake_session
-                label: Dispatch Message to Target Session
-                sub: "agentapi send-message --as-user (direct exe)"
+                label: Dispatch Message to Session
+                sub: "agentapi send-message --as-user"
                 color: teal
           - guard: "[Fresh: --new-conversation]"
             nodes:
               - type: step
                 id: open_new_conv
-                label: Launch New Agent Conversation
-                sub: "agentapi new-conversation (optional --model)"
+                label: Launch New Conversation
+                sub: "agentapi new-conversation (--model)"
                 color: amber
       - type: step
-        id: log_and_disable
-        label: Log Event and Update Rule State
-        sub: "events.lock, 5 MB rotation, once disable"
+        id: log_and_govern
+        label: Log Event and Rule Lifecycle
+        sub: "events.lock, 5 MB rot, once disable"
         color: charcoal
         note:
           side: right
-          text: "2.86 us/op event match\n79.4% coverage (-race)"
+          text: "--secret-env memory-only isolation\nZero plaintext secrets on disk"
       - type: end
         id: end
