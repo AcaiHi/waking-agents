@@ -1,15 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -55,6 +60,8 @@ func main() {
 		err = cmdLogs(args)
 	case "wait":
 		err = cmdWait(args)
+	case "emit":
+		err = cmdEmit(args)
 	case "daemon":
 		err = cmdDaemon(args)
 	case "install-sidecar":
@@ -87,7 +94,8 @@ func printUsage() {
 	fmt.Print(`wake - Event-driven session wakeup tool for Antigravity agents
 
 Usage:
-  wake add     --path <dir|file> --prompt <text> [options]
+  wake add     [--source <name>] --path <dir|file> --prompt <text> [options]
+  wake emit    --source <name> --type <event_type> [options]
   wake list    [--all] [--json] [--home <dir>]
   wake remove  <rule-id> [--home <dir>]
   wake enable            <rule-id> [--home <dir>]
@@ -96,7 +104,7 @@ Usage:
   wake status            [--json] [--home <dir>]
   wake logs    [--tail 20] [--json] [--home <dir>]
   wake wait              --path <dir|file> [options]
-  wake daemon            [--poll 500ms] [--home <dir>]
+  wake daemon            [--poll 500ms] [--listen 127.0.0.1:0] [--home <dir>]
   wake install-sidecar   [--config-dir <dir>] [--binary <path>] [--json]
   wake uninstall-sidecar [--config-dir <dir>] [--json]
   wake version           (or --version / -v)
@@ -146,10 +154,77 @@ func reorderFlags(fs *flag.FlagSet, args []string) []string {
 	return append(append(flags, "--"), positionals...)
 }
 
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *stringSliceFlag) Set(val string) error {
+	*s = append(*s, val)
+	return nil
+}
+
+var envVarNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+var knownTokenPrefixes = []string{
+	"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_",
+	"glpat-", "xoxb-", "xoxp-", "sk-", "AKIA", "AIza", "ya29.", "eyJ",
+}
+
+func validateEnvVarName(raw string) (string, error) {
+	if raw == "" {
+		return "", errors.New("env var name cannot be empty")
+	}
+	if strings.ContainsAny(raw, " \t\r\n=") {
+		return "", fmt.Errorf("invalid env var name %q: must not contain whitespace or '='", raw)
+	}
+	for _, prefix := range knownTokenPrefixes {
+		if strings.HasPrefix(raw, prefix) {
+			return "", fmt.Errorf("invalid env var name %q: looks like a plaintext token (%s...); pass an environment variable name instead", raw, prefix)
+		}
+	}
+	if !envVarNamePattern.MatchString(raw) {
+		return "", fmt.Errorf("invalid env var name %q: must match ^[A-Za-z_][A-Za-z0-9_]*$", raw)
+	}
+	return raw, nil
+}
+
+func normalizeOnTypes(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, item := range items {
+		low := strings.ToLower(strings.TrimSpace(item))
+		if low == "" || seen[low] {
+			continue
+		}
+		seen[low] = true
+		out = append(out, low)
+	}
+	return out
+}
+
+func formatFilterMap(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%s", k, m[k]))
+	}
+	return strings.Join(parts, ",")
+}
+
 func cmdAdd(args []string) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory (default: ~/.gemini/antigravity/waking-agents)")
-	targetPath := fs.String("path", "", "Directory or file path to watch (required)")
+	sourceStr := fs.String("source", "fs", "Event source (default: fs; e.g. github, gcs, discord, custom)")
+	targetPath := fs.String("path", "", "Directory or file path to watch (required for source=fs)")
 	prompt := fs.String("prompt", "", "Message sent to the target session when triggered (required)")
 	name := fs.String("name", "", "Human-readable label for the rule")
 	id := fs.String("id", "", "Custom rule ID (auto-generated if omitted)")
@@ -157,13 +232,18 @@ func cmdAdd(args []string) error {
 	newConv := fs.Bool("new-conversation", false, "Start a new conversation instead of messaging an existing session")
 	asUser := fs.Bool("as-user", true, "Use agentapi send-message --as-user (Sidecar only; default true)")
 	model := fs.String("model", "", "Optional model tier/ID for --as-user or --new-conversation (e.g. flash, pro)")
-	eventsCSV := fs.String("events", strings.Join(defaultEventTypes, ","), "Comma-separated events: create,write,remove,rename,chmod")
+	eventsCSV := fs.String("events", strings.Join(defaultEventTypes, ","), "Comma-separated fs events: create,write,remove,rename,chmod")
+	onCSV := fs.String("on", "", "Comma-separated event types for non-fs sources (e.g. pr.opened,pr.*)")
+	var filterSpecs stringSliceFlag
+	fs.Var(&filterSpecs, "filter", "Key=value filter for non-fs events (repeatable or comma-separated)")
 	globCSV := fs.String("glob", "", "Comma-separated filename glob patterns (e.g. '*.pdf,report_*.json')")
 	ignoreCSV := fs.String("ignore", "", "Additional comma-separated ignore patterns")
 	noDefaultIgnore := fs.Bool("no-default-ignore", false, "Disable built-in temp/system file ignore patterns")
 	recursive := fs.Bool("recursive", false, "Recursively watch subdirectories (including newly created ones)")
-	debounceStr := fs.String("debounce", defaultDebounce, "Quiet window before firing (e.g. 500ms, 1s)")
+	debounceStr := fs.String("debounce", "", "Quiet window before firing (default: 1s for fs, 0s for non-fs)")
 	cooldownStr := fs.String("cooldown", defaultCooldown, "Minimum interval between repeat triggers (e.g. 3s, 30s)")
+	dedupeWindowStr := fs.String("dedupe-window", defaultDedupeWindow, "Sliding dedupe_key window for non-fs events (e.g. 60s, 0s to disable)")
+	secretEnv := fs.String("secret-env", "", "Environment variable name holding connector secret (never stores plaintext secret)")
 	once := fs.Bool("once", true, "Auto-disable rule after first successful trigger (set --once=false for repeat)")
 	repeat := fs.Bool("repeat", false, "Shorthand for --once=false (keep watching after each trigger)")
 	jsonOut := fs.Bool("json", false, "Print created rule as JSON")
@@ -172,31 +252,97 @@ func cmdAdd(args []string) error {
 		return err
 	}
 
-	if strings.TrimSpace(*targetPath) == "" {
-		return errors.New("--path is required")
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	source := strings.ToLower(strings.TrimSpace(*sourceStr))
+	if source == "" {
+		source = "fs"
 	}
+
 	if strings.TrimSpace(*prompt) == "" {
 		return errors.New("--prompt is required")
 	}
 
-	absPath, err := filepath.Abs(strings.TrimSpace(*targetPath))
-	if err != nil {
-		return fmt.Errorf("resolve path: %w", err)
-	}
-	info, err := os.Stat(absPath)
-	if err != nil {
-		return fmt.Errorf("target path does not exist: %w", err)
+	var absPath string
+	var isFile bool
+	var isDir bool
+	var events []string
+	var ignores []string
+	var globs []string
+	var onTypes []string
+	var filters map[string]string
+
+	if source == "fs" {
+		if visited["on"] || strings.TrimSpace(*onCSV) != "" {
+			return errors.New("--on is only supported for non-fs sources (use --events for fs)")
+		}
+		if strings.TrimSpace(*targetPath) == "" {
+			return errors.New("--path is required")
+		}
+		var err error
+		absPath, err = filepath.Abs(strings.TrimSpace(*targetPath))
+		if err != nil {
+			return fmt.Errorf("resolve path: %w", err)
+		}
+		info, err := os.Stat(absPath)
+		if err != nil {
+			return fmt.Errorf("target path does not exist: %w", err)
+		}
+		isFile = !info.IsDir()
+		isDir = info.IsDir()
+
+		events, err = validateEventTypes(parseCSV(*eventsCSV))
+		if err != nil {
+			return err
+		}
+		if !*noDefaultIgnore {
+			ignores = append(ignores, defaultIgnorePatterns...)
+		}
+		ignores = append(ignores, parseCSV(*ignoreCSV)...)
+		globs = parseCSV(*globCSV)
+	} else {
+		if visited["events"] {
+			return errors.New("--events is only supported for source=fs (use --on for non-fs sources)")
+		}
+		if strings.TrimSpace(*targetPath) != "" {
+			absPath = strings.TrimSpace(*targetPath)
+		}
+		onTypes = normalizeOnTypes(parseCSV(*onCSV))
+		var err error
+		filters, err = parseFilterSpecs(filterSpecs)
+		if err != nil {
+			return err
+		}
 	}
 
-	events, err := validateEventTypes(parseCSV(*eventsCSV))
-	if err != nil {
-		return err
+	resolvedDebounce := strings.TrimSpace(*debounceStr)
+	if resolvedDebounce == "" {
+		if source == "fs" {
+			resolvedDebounce = defaultDebounce
+		} else {
+			resolvedDebounce = defaultNonFSDebounce
+		}
 	}
-	if _, err := parseDurationOrDefault(*debounceStr, time.Second); err != nil {
+	if _, err := parseDurationOrDefault(resolvedDebounce, 0); err != nil {
 		return fmt.Errorf("invalid --debounce: %w", err)
 	}
 	if _, err := parseDurationOrDefault(*cooldownStr, 3*time.Second); err != nil {
 		return fmt.Errorf("invalid --cooldown: %w", err)
+	}
+	if _, err := parseDurationOrDefault(*dedupeWindowStr, 60*time.Second); err != nil {
+		return fmt.Errorf("invalid --dedupe-window: %w", err)
+	}
+
+	validatedSecretEnv := ""
+	if visited["secret-env"] || *secretEnv != "" {
+		var err error
+		validatedSecretEnv, err = validateEnvVarName(*secretEnv)
+		if err != nil {
+			return err
+		}
 	}
 
 	targetMode := "session"
@@ -212,12 +358,6 @@ func cmdAdd(args []string) error {
 			return errors.New("--session is required when ANTIGRAVITY_CONVERSATION_ID is not set (or pass --new-conversation)")
 		}
 	}
-
-	var ignores []string
-	if !*noDefaultIgnore {
-		ignores = append(ignores, defaultIgnorePatterns...)
-	}
-	ignores = append(ignores, parseCSV(*ignoreCSV)...)
 
 	ruleID := strings.TrimSpace(*id)
 	if ruleID == "" {
@@ -235,12 +375,12 @@ func cmdAdd(args []string) error {
 		Name:       strings.TrimSpace(*name),
 		Enabled:    true,
 		Path:       absPath,
-		IsFile:     !info.IsDir(),
-		Recursive:  *recursive && info.IsDir(),
+		IsFile:     isFile,
+		Recursive:  *recursive && isDir,
 		Events:     events,
-		Globs:      parseCSV(*globCSV),
+		Globs:      globs,
 		Ignores:    ignores,
-		Debounce:   strings.TrimSpace(*debounceStr),
+		Debounce:   resolvedDebounce,
 		Cooldown:   strings.TrimSpace(*cooldownStr),
 		Once:       effectiveOnce,
 		TargetMode: targetMode,
@@ -250,6 +390,15 @@ func cmdAdd(args []string) error {
 		Prompt:     strings.TrimSpace(*prompt),
 		CreatedAt:  now,
 		UpdatedAt:  now,
+		On:         onTypes,
+		Filter:     filters,
+		SecretEnv:  validatedSecretEnv,
+	}
+	if source != "fs" {
+		rule.Source = source
+		rule.DedupeWindow = strings.TrimSpace(*dedupeWindowStr)
+	} else if visited["dedupe-window"] {
+		rule.DedupeWindow = strings.TrimSpace(*dedupeWindowStr)
 	}
 
 	store, err := NewStore(*homeDir)
@@ -274,15 +423,35 @@ func cmdAdd(args []string) error {
 	}
 
 	fmt.Printf("Added watch rule %s\n", rule.ID)
-	fmt.Printf("  Path:      %s (recursive=%v, is_file=%v)\n", rule.Path, rule.Recursive, rule.IsFile)
+	fmt.Printf("  Source:    %s\n", rule.EffectiveSource())
+	if rule.EffectiveSource() == "fs" {
+		fmt.Printf("  Path:      %s (recursive=%v, is_file=%v)\n", rule.Path, rule.Recursive, rule.IsFile)
+	} else {
+		onDisp := "*"
+		if len(rule.On) > 0 {
+			onDisp = strings.Join(rule.On, ",")
+		}
+		fmt.Printf("  On:        %s\n", onDisp)
+		if len(rule.Filter) > 0 {
+			fmt.Printf("  Filter:    %s\n", formatFilterMap(rule.Filter))
+		}
+		if rule.SecretEnv != "" {
+			fmt.Printf("  SecretEnv: %s\n", rule.SecretEnv)
+		}
+	}
 	if rule.TargetMode == "new_conversation" {
 		fmt.Printf("  Target:    new conversation\n")
 	} else {
 		fmt.Printf("  Target:    session %s (as_user=%v)\n", rule.SessionID, rule.AsUser)
 	}
-	fmt.Printf("  Events:    %s | debounce=%s | once=%v\n", strings.Join(rule.Events, ","), rule.Debounce, rule.Once)
-	if len(rule.Globs) > 0 {
-		fmt.Printf("  Globs:     %s\n", strings.Join(rule.Globs, ","))
+	if rule.EffectiveSource() == "fs" {
+		fmt.Printf("  Events:    %s | debounce=%s | once=%v\n", strings.Join(rule.Events, ","), rule.Debounce, rule.Once)
+		if len(rule.Globs) > 0 {
+			fmt.Printf("  Globs:     %s\n", strings.Join(rule.Globs, ","))
+		}
+	} else {
+		fmt.Printf("  Timing:    debounce=%s | cooldown=%s | dedupe=%s | once=%v\n",
+			rule.Debounce, rule.Cooldown, nonEmpty(rule.DedupeWindow, defaultDedupeWindow), rule.Once)
 	}
 
 	// Surface a helpful warning if the daemon isn't running yet.
@@ -346,10 +515,30 @@ func cmdList(args []string) error {
 		if r.TargetMode != "new_conversation" {
 			target = "session:" + r.SessionID
 		}
+		src := r.EffectiveSource()
 		fmt.Printf("[%s] %s\n", state, label)
-		fmt.Printf("  path=%s recursive=%v once=%v events=%s\n", r.Path, r.Recursive, r.Once, strings.Join(r.Events, ","))
-		if len(r.Globs) > 0 {
-			fmt.Printf("  globs=%s\n", strings.Join(r.Globs, ","))
+		if src == "fs" {
+			fmt.Printf("  source=%s path=%s recursive=%v once=%v events=%s\n", src, r.Path, r.Recursive, r.Once, strings.Join(r.Events, ","))
+			if len(r.Globs) > 0 {
+				fmt.Printf("  globs=%s\n", strings.Join(r.Globs, ","))
+			}
+		} else {
+			onDisp := "*"
+			if len(r.On) > 0 {
+				onDisp = strings.Join(r.On, ",")
+			}
+			line := fmt.Sprintf("  source=%s on=%s once=%v debounce=%s dedupe=%s",
+				src, onDisp, r.Once, nonEmpty(r.Debounce, defaultNonFSDebounce), nonEmpty(r.DedupeWindow, defaultDedupeWindow))
+			if r.Path != "" {
+				line += " path=" + r.Path
+			}
+			fmt.Println(line)
+			if len(r.Filter) > 0 {
+				fmt.Printf("  filter=%s\n", formatFilterMap(r.Filter))
+			}
+			if r.SecretEnv != "" {
+				fmt.Printf("  secret_env=%s\n", r.SecretEnv)
+			}
 		}
 		fmt.Printf("  target=%s triggered=%d last=%s status=%s\n", target, r.TriggeredCount, nonEmpty(r.LastTriggeredAt, "-"), nonEmpty(r.LastStatus, "-"))
 		if r.LastError != "" {
@@ -614,10 +803,19 @@ func cmdLogs(args []string) error {
 		return nil
 	}
 	for _, r := range recs {
-		fmt.Printf("%s [%s] rule=%s mode=%s session=%s changes=%d\n",
-			r.Time, strings.ToUpper(r.Status), r.RuleID, r.TargetMode, nonEmpty(r.SessionID, "-"), len(r.Changes))
-		for _, c := range r.Changes {
-			fmt.Printf("  %s\n", c)
+		extra := ""
+		if r.Source != "" || r.EventType != "" {
+			extra = fmt.Sprintf(" source=%s type=%s", nonEmpty(r.Source, "-"), nonEmpty(r.EventType, "-"))
+		}
+		if len(r.Changes) > 0 {
+			fmt.Printf("%s [%s] rule=%s%s mode=%s session=%s changes=%d\n",
+				r.Time, strings.ToUpper(r.Status), r.RuleID, extra, r.TargetMode, nonEmpty(r.SessionID, "-"), len(r.Changes))
+			for _, c := range r.Changes {
+				fmt.Printf("  %s\n", c)
+			}
+		} else {
+			fmt.Printf("%s [%s] rule=%s%s mode=%s session=%s event_id=%s\n",
+				r.Time, strings.ToUpper(r.Status), r.RuleID, extra, r.TargetMode, nonEmpty(r.SessionID, "-"), nonEmpty(r.EventID, "-"))
 		}
 		if r.Error != "" {
 			fmt.Printf("  error: %s\n", r.Error)
@@ -706,10 +904,195 @@ func cmdWait(args []string) error {
 	return nil
 }
 
+func cmdEmit(args []string) error {
+	return cmdEmitWithInput(args, os.Stdin)
+}
+
+func cmdEmitWithInput(args []string, stdin io.Reader) error {
+	fs := flag.NewFlagSet("emit", flag.ContinueOnError)
+	homeDir := fs.String("home", "", "Override wake state directory")
+	source := fs.String("source", "", "Event source name (required, e.g. github, gcs, custom)")
+	eventType := fs.String("type", "", "Event type (required, e.g. pr.opened, build.done)")
+	actor := fs.String("actor", "", "Event actor or sender")
+	title := fs.String("title", "", "Short event title")
+	urlStr := fs.String("url", "", "Associated URL")
+	summary := fs.String("summary", "", "Human-readable event summary")
+	dedupeKey := fs.String("dedupe-key", "", "Deduplication key for sliding dedupe window")
+	id := fs.String("id", "", "Custom event ID (auto-generated if omitted)")
+	timestamp := fs.String("timestamp", "", "RFC3339 event timestamp (defaults to current time)")
+	payloadStr := fs.String("payload", "", "JSON payload or plain text")
+	payloadFile := fs.String("payload-file", "", "Read payload from file path or '-' for stdin")
+	var metaSpecs stringSliceFlag
+	fs.Var(&metaSpecs, "meta", "Metadata key=value pairs (repeatable or comma-separated)")
+	jsonOut := fs.Bool("json", false, "Output server response as JSON")
+
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
+		return err
+	}
+
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	if strings.TrimSpace(*source) == "" {
+		return errors.New("--source is required")
+	}
+	if strings.TrimSpace(*eventType) == "" {
+		return errors.New("--type is required")
+	}
+	if visited["payload"] && visited["payload-file"] {
+		return errors.New("--payload and --payload-file are mutually exclusive")
+	}
+
+	var rawPayload []byte
+	if visited["payload-file"] {
+		pf := strings.TrimSpace(*payloadFile)
+		if pf == "" {
+			return errors.New("--payload-file cannot be empty")
+		}
+		if pf == "-" {
+			data, err := io.ReadAll(io.LimitReader(stdin, maxEventPayloadBytes+1))
+			if err != nil {
+				return fmt.Errorf("read payload from stdin: %w", err)
+			}
+			if len(data) > maxEventPayloadBytes {
+				return fmt.Errorf("stdin payload exceeds %d bytes limit", maxEventPayloadBytes)
+			}
+			rawPayload = data
+		} else {
+			data, err := os.ReadFile(pf)
+			if err != nil {
+				return fmt.Errorf("read payload file %s: %w", pf, err)
+			}
+			if len(data) > maxEventPayloadBytes {
+				return fmt.Errorf("payload file %s exceeds %d bytes limit", pf, maxEventPayloadBytes)
+			}
+			rawPayload = data
+		}
+	} else if visited["payload"] {
+		rawPayload = []byte(*payloadStr)
+		if len(rawPayload) > maxEventPayloadBytes {
+			return fmt.Errorf("payload exceeds %d bytes limit", maxEventPayloadBytes)
+		}
+	}
+
+	metaMap, err := parseKeyValueSpecs(metaSpecs, "meta")
+	if err != nil {
+		return err
+	}
+	var metaAny map[string]any
+	if len(metaMap) > 0 {
+		metaAny = make(map[string]any, len(metaMap))
+		for k, v := range metaMap {
+			metaAny[k] = v
+		}
+	}
+
+	env := EventEnvelope{
+		ID:        strings.TrimSpace(*id),
+		Source:    *source,
+		EventType: *eventType,
+		DedupeKey: strings.TrimSpace(*dedupeKey),
+		Timestamp: strings.TrimSpace(*timestamp),
+		Actor:     strings.TrimSpace(*actor),
+		Title:     strings.TrimSpace(*title),
+		URL:       strings.TrimSpace(*urlStr),
+		Summary:   strings.TrimSpace(*summary),
+		Payload:   json.RawMessage(rawPayload),
+		Meta:      metaAny,
+	}
+	if err := env.Normalize(); err != nil {
+		return err
+	}
+
+	store, err := NewStore(*homeDir)
+	if err != nil {
+		return err
+	}
+	addrBytes, err := os.ReadFile(store.DaemonAddrPath())
+	if err != nil {
+		return fmt.Errorf("daemon IPC address unavailable (%s): %w", store.DaemonAddrPath(), err)
+	}
+	tokenBytes, err := os.ReadFile(store.DaemonTokenPath())
+	if err != nil {
+		return fmt.Errorf("daemon IPC token unavailable (%s): %w", store.DaemonTokenPath(), err)
+	}
+	addr := strings.TrimSpace(string(addrBytes))
+	token := strings.TrimSpace(string(tokenBytes))
+	if addr == "" || token == "" {
+		return errors.New("daemon IPC address or token is empty; ensure wake daemon is running")
+	}
+
+	reqBody, err := json.Marshal(env)
+	if err != nil {
+		return fmt.Errorf("encode event envelope: %w", err)
+	}
+
+	client := &http.Client{Timeout: 45 * time.Second}
+	req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/v1/emit", bytes.NewReader(reqBody))
+	if err != nil {
+		return fmt.Errorf("build emit request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("emit to daemon (%s): %w", addr, err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return fmt.Errorf("read daemon response: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		var errObj struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(respBytes, &errObj) == nil && errObj.Error != "" {
+			return fmt.Errorf("daemon rejected emit (%d): %s", resp.StatusCode, errObj.Error)
+		}
+		return fmt.Errorf("daemon rejected emit (%d): %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+	}
+
+	var ingestResp IngestResponse
+	if err := json.Unmarshal(respBytes, &ingestResp); err != nil {
+		return fmt.Errorf("decode daemon response: %w", err)
+	}
+
+	if *jsonOut {
+		if err := printJSON(ingestResp); err != nil {
+			return err
+		}
+	} else {
+		fmt.Printf("Event %s processed (matched_rules=%d)\n", ingestResp.EventID, ingestResp.MatchedRules)
+		for _, r := range ingestResp.Results {
+			line := fmt.Sprintf("  rule=%s status=%s", r.RuleID, r.Status)
+			if r.RetryAfter != "" {
+				line += " retry_after=" + r.RetryAfter
+			}
+			if r.Error != "" {
+				line += " error=" + r.Error
+			}
+			fmt.Println(line)
+		}
+	}
+
+	for _, r := range ingestResp.Results {
+		if r.Status == EventStatusError {
+			return fmt.Errorf("one or more matched rules failed during dispatch (rule=%s: %s)", r.RuleID, r.Error)
+		}
+	}
+	return nil
+}
+
 func cmdDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory")
 	pollStr := fs.String("poll", "500ms", "Interval for hot-reloading rules.json")
+	listenAddr := fs.String("listen", "", "Loopback IPC HTTP listen address (default: WAKE_IPC_ADDR or 127.0.0.1:0)")
 	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
@@ -727,6 +1110,7 @@ func cmdDaemon(args []string) error {
 	defer stop()
 
 	d := NewDaemon(store, NewAgentAPIDispatcher(), poll)
+	d.ListenAddr = strings.TrimSpace(*listenAddr)
 	return d.Run(ctx)
 }
 

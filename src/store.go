@@ -9,27 +9,39 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
 
 const (
-	defaultDebounce     = "1s"
-	defaultCooldown     = "3s"
-	rulesVersion        = 1
-	maxEventLogBytes    = 5 << 20 // 5 MB auto-rotation threshold
-	retainEventLogLines = 1000    // keep the latest 1,000 records on rotation
+	defaultDebounce      = "1s"
+	defaultNonFSDebounce = "0s"
+	defaultCooldown      = "3s"
+	defaultDedupeWindow  = "60s"
+	rulesVersion         = 2
+	maxEventLogBytes     = 5 << 20 // 5 MB auto-rotation threshold
+	retainEventLogLines  = 1000    // keep the latest 1,000 records on rotation
 )
 
-// Rule defines one persistent watch rule managed by the daemon.
+// WebhookConfig defines optional per-rule inbound webhook authentication settings (used in PR 3).
+type WebhookConfig struct {
+	Enabled         bool   `json:"enabled"`
+	TokenEnv        string `json:"token_env,omitempty"`
+	HMACSecretEnv   string `json:"hmac_secret_env,omitempty"`
+	SignatureHeader string `json:"signature_header,omitempty"`
+}
+
+// Rule defines one persistent watch or event rule managed by the daemon.
 type Rule struct {
+	// --- v1 fields (preserved for backward compatibility) ---
 	ID              string   `json:"id"`
 	Name            string   `json:"name,omitempty"`
 	Enabled         bool     `json:"enabled"`
-	Path            string   `json:"path"`
+	Path            string   `json:"path,omitempty"`
 	IsFile          bool     `json:"is_file"`
 	Recursive       bool     `json:"recursive"`
-	Events          []string `json:"events"`
+	Events          []string `json:"events,omitempty"`
 	Globs           []string `json:"globs,omitempty"`
 	Ignores         []string `json:"ignores,omitempty"`
 	Debounce        string   `json:"debounce"`
@@ -46,6 +58,24 @@ type Rule struct {
 	LastTriggeredAt string   `json:"last_triggered_at,omitempty"`
 	LastStatus      string   `json:"last_status,omitempty"`
 	LastError       string   `json:"last_error,omitempty"`
+
+	// --- v2 fields (all omitempty) ---
+	Source          string            `json:"source,omitempty"`
+	On              []string          `json:"on,omitempty"`
+	Filter          map[string]string `json:"filter,omitempty"`
+	DedupeWindow    string            `json:"dedupe_window,omitempty"`
+	SecretEnv       string            `json:"secret_env,omitempty"`
+	Webhook         *WebhookConfig    `json:"webhook,omitempty"`
+	ConnectorConfig map[string]any    `json:"connector_config,omitempty"`
+}
+
+// EffectiveSource returns the normalized lowercase event source for the rule, defaulting to "fs".
+func (r Rule) EffectiveSource() string {
+	s := strings.ToLower(strings.TrimSpace(r.Source))
+	if s == "" {
+		return "fs"
+	}
+	return s
 }
 
 // RuleFile is the persisted JSON container for all rules.
@@ -59,6 +89,10 @@ type EventRecord struct {
 	Time       string   `json:"time"`
 	RuleID     string   `json:"rule_id"`
 	RuleName   string   `json:"rule_name,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	EventType  string   `json:"event_type,omitempty"`
+	EventID    string   `json:"event_id,omitempty"`
+	DedupeKey  string   `json:"dedupe_key,omitempty"`
 	Path       string   `json:"path"`
 	TargetMode string   `json:"target_mode"`
 	SessionID  string   `json:"session_id,omitempty"`
@@ -114,11 +148,13 @@ func NewStore(homeDir string) (*Store, error) {
 	return &Store{HomeDir: abs}, nil
 }
 
-func (s *Store) RulesPath() string      { return filepath.Join(s.HomeDir, "rules.json") }
-func (s *Store) LockPath() string       { return filepath.Join(s.HomeDir, "rules.lock") }
-func (s *Store) EventsLockPath() string { return filepath.Join(s.HomeDir, "events.lock") }
-func (s *Store) EventsLogPath() string  { return filepath.Join(s.HomeDir, "events.jsonl") }
-func (s *Store) HeartbeatPath() string  { return filepath.Join(s.HomeDir, "daemon.json") }
+func (s *Store) RulesPath() string       { return filepath.Join(s.HomeDir, "rules.json") }
+func (s *Store) LockPath() string        { return filepath.Join(s.HomeDir, "rules.lock") }
+func (s *Store) EventsLockPath() string  { return filepath.Join(s.HomeDir, "events.lock") }
+func (s *Store) EventsLogPath() string   { return filepath.Join(s.HomeDir, "events.jsonl") }
+func (s *Store) HeartbeatPath() string   { return filepath.Join(s.HomeDir, "daemon.json") }
+func (s *Store) DaemonTokenPath() string { return filepath.Join(s.HomeDir, "daemon.token") }
+func (s *Store) DaemonAddrPath() string  { return filepath.Join(s.HomeDir, "daemon.addr") }
 
 // withLock acquires the rules.lock cooperative lock file with stale-lock recovery.
 func (s *Store) withLock(fn func() error) error {
@@ -161,7 +197,15 @@ func (s *Store) withLockFile(lockPath string, fn func() error) error {
 // LoadRules reads rules.json without acquiring the write lock (safe with atomic rename writes).
 func (s *Store) LoadRules() (RuleFile, error) {
 	p := s.RulesPath()
-	data, err := os.ReadFile(p)
+	var data []byte
+	var err error
+	for i := 0; i < 8; i++ {
+		data, err = os.ReadFile(p)
+		if err == nil || os.IsNotExist(err) || runtime.GOOS != "windows" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return RuleFile{Version: rulesVersion, Rules: []Rule{}}, nil
@@ -177,6 +221,8 @@ func (s *Store) LoadRules() (RuleFile, error) {
 	}
 	if rf.Version == 0 {
 		rf.Version = rulesVersion
+	} else if rf.Version != 1 && rf.Version != rulesVersion {
+		return RuleFile{}, fmt.Errorf("unsupported rules version %d", rf.Version)
 	}
 	if rf.Rules == nil {
 		rf.Rules = []Rule{}
@@ -205,8 +251,12 @@ func (s *Store) UpdateRules(fn func(*RuleFile) error) (RuleFile, error) {
 }
 
 func (s *Store) writeBytesAtomic(target string, data []byte) error {
+	return s.writeBytesAtomicMode(target, data, 0o644)
+}
+
+func (s *Store) writeBytesAtomicMode(target string, data []byte, perm os.FileMode) error {
 	tmp := fmt.Sprintf("%s.%d.%s.tmp", target, os.Getpid(), randomHex(4))
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, perm); err != nil {
 		return fmt.Errorf("write temp file: %w", err)
 	}
 	// Windows Rename can briefly fail if another process is reading the destination; retry briefly.
