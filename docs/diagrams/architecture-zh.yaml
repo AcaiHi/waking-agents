@@ -1,63 +1,126 @@
-title: waking-agents 事件驅動喚醒工作流程
+title: waking-agents v2.0.0 事件匯流排與 Connector 架構
 lang: zh
 theme: clean
 legend: true
 phases:
   - id: phase_register
-    title: 階段一：規則註冊與執行路線分流
-    subtitle: Agent 透過 wake CLI 自助設定檔案異動觸發條件
+    title: 階段一：規則註冊與憑證隔離
+    subtitle: 透過 wake add 設定多源觸發規則，或以 wake wait 單次等待
     color: slate
     nodes:
       - type: start
         id: start
       - type: step
-        id: parse_intent
-        label: 解析喚醒條件與目標路徑
-        sub: 決定監聽目錄、glob 篩選、防抖與觸發模式
+        id: parse_rule
+        label: 解析規則條件與憑證變數
+        sub: "指定 source、--on、--filter 與 --secret-env"
       - type: choice
         id: choose_route
-        label: 選擇常駐喚醒或單次等待？
+        label: 選擇常駐匯流排或單次等待？
         merge: true
         branches:
           - guard: "[常駐：wake add]"
             nodes:
               - type: step
-                id: write_rules
+                id: persist_rule
                 label: 寫入持久化規則檔案
-                sub: "rules.lock 鎖保護與原子寫入 rules.json"
+                sub: "rules.lock 鎖保護寫入 rules.json，500ms 熱重載"
                 color: teal
           - guard: "[逃生口：wake wait]"
             nodes:
               - type: step
                 id: run_wait
-                label: 執行單次阻塞等待監聽
+                label: 執行單次本機阻塞等待
                 sub: "免 Sidecar 服務，觸發即回傳（逾時退出碼 2）"
                 color: blue
+              - type: end
+                id: wait_end
 
-  - id: phase_watch
-    title: 階段二：Agent Wakeup Sidecar 監聽與聚合
-    subtitle: 單一常駐服務跨重啟運作，背景熱重載規則並過濾系統雜訊
+  - id: phase_ingest
+    title: 階段二：多源事件接入與路由隔離
+    subtitle: 四種來源並行接入，區分單規則隔離投遞與本機廣播
     color: teal
     nodes:
+      - type: fork
+        id: ingest_sources
+        label: 並行監聽已啟用之事件來源
+        note:
+          side: right
+          text: "支援 github / gcs / discord / Python\n異常 1s..60s 退避、stdin 3s 優雅退出"
+        branches:
+          - label: fsnotify
+            nodes:
+              - type: step
+                id: watch_fs
+                label: 監聽本機檔案與目錄
+                sub: "單檔盯父目錄防換 inode，動態掛載新子目錄"
+                color: teal
+              - type: step
+                id: filter_fs
+                label: 過濾暫存雜訊與合批
+                sub: "忽略 *.tmp/~*/.git；防抖冷卻保留事件"
+                color: slate
+          - label: Stdio NDJSON
+            nodes:
+              - type: step
+                id: spawn_connector
+                label: 啟動外部 Connector 子程序
+                sub: "依 connectors.json > 目錄 > PATH"
+                color: teal
+              - type: step
+                id: ingest_stdio
+                label: 讀取 NDJSON 並隔離投遞
+                sub: "經 IngestRule 單規則送入（2 MiB 行上限）"
+                color: blue
+          - label: Webhook Gateway
+            nodes:
+              - type: step
+                id: verify_webhook
+                label: 驗證本機 Webhook 請求
+                sub: "POST /v1/webhooks/{id}：Bearer ＋ HMAC-SHA256"
+                color: amber
+              - type: step
+                id: ingest_webhook
+                label: 正規化並隔離投遞規則
+                sub: "映射 GitHub 後送 IngestRule（拒收 daemon.token）"
+                color: blue
+          - label: wake emit IPC
+            nodes:
+              - type: step
+                id: verify_ipc
+                label: 驗證本機 IPC Token 推流
+                sub: "僅綁 127.0.0.1，以 0600 daemon.token 驗簽"
+                color: slate
+              - type: step
+                id: ingest_broadcast
+                label: 執行 Ingest 廣播匹配規則
+                sub: "由 EventBus.Ingest 匹配同 source 規則"
+                color: blue
+
+  - id: phase_bus
+    title: 階段三：Event Bus 過濾、去重與安全渲染
+    subtitle: 標準化 EventEnvelope、滑動去重與 UTF-8 rune 安全截斷
+    color: blue
+    nodes:
       - type: step
-        id: reload_watchers
-        label: 讀取規則並掛載 fsnotify 監聽
-        sub: 單檔自動監聽父目錄，遞迴模式動態掛載新建子目錄
+        id: match_event
+        label: 比對事件型別與鍵值條件
+        sub: "檢查 --on（含 *）與 --filter（AND 巢狀鍵值）"
+        color: blue
+      - type: step
+        id: dedupe_coalesce
+        label: 執行滑動去重與防抖冷卻
+        sub: "(rule_id, dedupe_key) 60s 去重，冷卻保留事件"
         color: teal
       - type: step
-        id: filter_debounce
-        label: 過濾暫存檔並執行防抖冷卻聚合
-        sub: 忽略 *.tmp、~*、.git；冷卻期內事件保留不遺失
-        color: slate
-      - type: step
         id: render_prompt
-        label: 展開樣板變數並組裝觸發明細
-        sub: "支援 {{events}}、{{count}}、{{path}}、{{time}}"
-        color: blue
+        label: 展開樣板並強制安全截斷
+        sub: "支援 {{event.*}}；title 256 / payload 2k / 總長 8k"
+        color: slate
 
   - id: phase_dispatch
-    title: 階段三：跨會話派送與日誌生命週期治理
-    subtitle: 繞過 Windows .bat 毀損陷阱喚醒目標對話，並自動輪轉紀錄
+    title: 階段四：跨會話派送與生命週期治理
+    subtitle: 安全解包執行喚醒，維持受控稽核日誌與憑證隔離
     color: charcoal
     nodes:
       - type: choice
@@ -70,7 +133,7 @@ phases:
               - type: step
                 id: wake_session
                 label: 呼叫 agentapi 喚醒目標會話
-                sub: "send-message --as-user（直呼 language_server.exe）"
+                sub: "send-message --as-user（直呼執行檔）"
                 color: teal
           - guard: "[全新對話：--new-conversation]"
             nodes:
@@ -80,12 +143,12 @@ phases:
                 sub: "new-conversation（可選指定 --model）"
                 color: amber
       - type: step
-        id: log_and_disable
-        label: 寫入事件日誌並更新規則狀態
-        sub: "events.lock 獨立鎖、5 MB 輪轉、once 停用"
+        id: log_and_govern
+        label: 寫入稽核日誌並更新規則
+        sub: "events.lock、5 MB 輪轉留 1k 筆、once 自動停用"
         color: charcoal
         note:
           side: right
-          text: "2.86 us/op 事件比對\n79.4% 測試覆蓋率 (-race)"
+          text: "--secret-env 僅駐留記憶體\nrules.json 與日誌零明文憑證"
       - type: end
         id: end

@@ -51,6 +51,57 @@
     ]
   },
   {
+    "skills": [
+      "waking-agents"
+    ],
+    "query": "幫我設定當 my-org/my-repo 有新 PR 開啟或 CI 失敗時自動叫醒這個 session，我的 GitHub token 已經存在 GITHUB_TOKEN 環境變數",
+    "files": [],
+    "gap_without_skill": "Without v2 connector guidance, the agent might write a polling shell script, pass --events instead of --on, or write a plaintext token into rules.json.",
+    "expected_behavior": [
+      "Checks `wake connectors list` and registers rule with `wake add --source github --on pr.opened,check_run.failed --filter repo=my-org/my-repo --secret-env GITHUB_TOKEN`",
+      "Never writes plaintext credentials into rules.json or CLI commands (passes env var name GITHUB_TOKEN only)",
+      "Uses `{{event.*}}` placeholders or lets wake append event details automatically"
+    ]
+  },
+  {
+    "skills": [
+      "waking-agents"
+    ],
+    "query": "在我的訓練腳本跑完時，直接推一個事件給常駐的 wake daemon 喚醒對應的規則",
+    "files": [],
+    "gap_without_skill": "Without wake emit, the script touches dummy sentinel files on disk or tries to call internal agentapi endpoints without authentication.",
+    "expected_behavior": [
+      "Creates a non-fs rule via `wake add --source custom --on build.done ...`",
+      "Sends events via `wake emit --source custom --type build.done` (with optional `--dedupe-key` and `--payload-file -`) over loopback IPC",
+      "Relies on daemon.addr and daemon.token (0600) automatically without exposing tokens in rules.json"
+    ]
+  },
+  {
+    "skills": [
+      "waking-agents"
+    ],
+    "query": "我要開一個本機 Webhook 接收端給規則使用，只接收帶正確 Bearer Token 與 HMAC-SHA256 簽章的 GitHub 事件",
+    "files": [],
+    "gap_without_skill": "Agent exposes an unauthenticated HTTP script on 0.0.0.0 or attempts to reuse daemon.token for external webhook ingestion.",
+    "expected_behavior": [
+      "Registers rule with `wake add --source github --on pr.opened --webhook --webhook-token-env WEBHOOK_BEARER_TOKEN --webhook-hmac-env WEBHOOK_HMAC_SECRET`",
+      "Routes inbound POST requests to loopback `/v1/webhooks/<rule_id>` with fail-closed Bearer + X-Hub-Signature-256 verification",
+      "Never exposes plaintext secrets in rules.json and keeps the listener bound to loopback 127.0.0.1"
+    ]
+  },
+  {
+    "skills": [
+      "waking-agents"
+    ],
+    "query": "幫我檢查本機有哪些可用的 Connector，並用測試模式跑一次 gcs connector 看能不能正常連到 my-bucket（憑證在 GCS_ACCESS_TOKEN）",
+    "files": [],
+    "gap_without_skill": "Agent manually invokes connector binaries without supplying the Stdio NDJSON config line on stdin or forgets graceful stdin-close shutdown.",
+    "expected_behavior": [
+      "Runs `wake connectors list` to inspect discovered connectors from connectors.json, connectors/, or PATH",
+      "Runs `wake connectors test gcs --filter bucket=my-bucket --secret-env GCS_ACCESS_TOKEN --timeout 10s` to validate Stdio NDJSON events and stderr logs"
+    ]
+  },
+  {
     "skills": [],
     "query": "每天早上 9 點定時幫我摘要收件匣信件",
     "files": [],
