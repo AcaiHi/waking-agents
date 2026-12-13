@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +29,7 @@ type IPCServer struct {
 	listenAddr   string
 
 	mux      *http.ServeMux
+	mu       sync.Mutex
 	server   *http.Server
 	listener net.Listener
 	addr     string
@@ -59,9 +61,20 @@ func NewIPCServer(store *Store, bus *EventBus, listenAddr string, activeCount fu
 	return s, nil
 }
 
-// SetBeforeIngest registers an optional hook invoked before EventBus.Ingest on POST /v1/emit.
+// SetBeforeIngest registers an optional hook invoked before EventBus.Ingest on POST /v1/emit and webhooks.
 func (s *IPCServer) SetBeforeIngest(fn func()) {
+	s.mu.Lock()
 	s.beforeIngest = fn
+	s.mu.Unlock()
+}
+
+func (s *IPCServer) callBeforeIngest() {
+	s.mu.Lock()
+	fn := s.beforeIngest
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // Mux returns the shared http.ServeMux so additional routes (such as webhooks) can share the core server.
@@ -71,6 +84,8 @@ func (s *IPCServer) Mux() *http.ServeMux {
 
 // Addr returns the actual bound host:port address after Start succeeds.
 func (s *IPCServer) Addr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.addr
 }
 
@@ -103,6 +118,7 @@ func generateBearerToken() (string, error) {
 func (s *IPCServer) registerRoutes() {
 	s.mux.HandleFunc("/v1/health", s.handleHealth)
 	s.mux.HandleFunc("/v1/emit", s.handleEmit)
+	registerWebhookRoutes(s.mux, s.store, s.bus, s.callBeforeIngest)
 }
 
 // Start writes daemon.token (0600) first, binds the loopback listener, starts HTTP serving, and writes daemon.addr (0600) last.
@@ -122,23 +138,27 @@ func (s *IPCServer) Start() error {
 		_ = os.Remove(s.store.DaemonTokenPath())
 		return fmt.Errorf("listen on %s: %w", s.listenAddr, err)
 	}
-	s.listener = ln
-	s.addr = ln.Addr().String()
-	s.server = &http.Server{
+	srv := &http.Server{
 		Handler:           s.mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	boundAddr := ln.Addr().String()
+	s.mu.Lock()
+	s.listener = ln
+	s.addr = boundAddr
+	s.server = srv
+	s.mu.Unlock()
 
 	go func() {
 		defer close(s.done)
-		if serveErr := s.server.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			// Server terminated unexpectedly; caller logs or observes shutdown.
 		}
 	}()
 
-	if err := s.store.writeBytesAtomicMode(s.store.DaemonAddrPath(), []byte(s.addr+"\n"), 0o600); err != nil {
+	if err := s.store.writeBytesAtomicMode(s.store.DaemonAddrPath(), []byte(boundAddr+"\n"), 0o600); err != nil {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = s.server.Shutdown(shutCtx)
+		_ = srv.Shutdown(shutCtx)
 		cancel()
 		<-s.done
 		_ = os.Remove(s.store.DaemonTokenPath())
@@ -149,9 +169,12 @@ func (s *IPCServer) Start() error {
 
 // Shutdown gracefully stops the HTTP server and removes IPC discovery files.
 func (s *IPCServer) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	srv := s.server
+	s.mu.Unlock()
 	var shutErr error
-	if s.server != nil {
-		shutErr = s.server.Shutdown(ctx)
+	if srv != nil {
+		shutErr = srv.Shutdown(ctx)
 		<-s.done
 	}
 	_ = os.Remove(s.store.DaemonAddrPath())

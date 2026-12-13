@@ -109,7 +109,7 @@ Usage:
   wake status            [--json] [--home <dir>]
   wake logs    [--tail 20] [--json] [--home <dir>]
   wake wait              --path <dir|file> [options]
-  wake daemon            [--poll 500ms] [--listen 127.0.0.1:0] [--home <dir>]
+  wake daemon            [--poll 500ms] [--listen 127.0.0.1:0] [--webhook-addr <addr>] [--home <dir>]
   wake install-sidecar   [--config-dir <dir>] [--binary <path>] [--json]
   wake uninstall-sidecar [--config-dir <dir>] [--json]
   wake version           (or --version / -v)
@@ -249,6 +249,10 @@ func cmdAdd(args []string) error {
 	cooldownStr := fs.String("cooldown", defaultCooldown, "Minimum interval between repeat triggers (e.g. 3s, 30s)")
 	dedupeWindowStr := fs.String("dedupe-window", defaultDedupeWindow, "Sliding dedupe_key window for non-fs events (e.g. 60s, 0s to disable)")
 	secretEnv := fs.String("secret-env", "", "Environment variable name holding connector secret (never stores plaintext secret)")
+	webhookEnabled := fs.Bool("webhook", false, "Enable inbound loopback webhook endpoint for this rule (non-fs only)")
+	webhookTokenEnv := fs.String("webhook-token-env", "", "Environment variable name holding inbound webhook Bearer token")
+	webhookHMACEnv := fs.String("webhook-hmac-env", "", "Environment variable name holding inbound webhook HMAC-SHA256 secret")
+	webhookSigHeader := fs.String("webhook-sig-header", "", "HTTP header carrying webhook HMAC signature (default: X-Hub-Signature-256)")
 	once := fs.Bool("once", true, "Auto-disable rule after first successful trigger (set --once=false for repeat)")
 	repeat := fs.Bool("repeat", false, "Shorthand for --once=false (keep watching after each trigger)")
 	jsonOut := fs.Bool("json", false, "Print created rule as JSON")
@@ -350,6 +354,46 @@ func cmdAdd(args []string) error {
 		}
 	}
 
+	hasWebhookFlags := *webhookEnabled || visited["webhook-token-env"] || visited["webhook-hmac-env"] || visited["webhook-sig-header"]
+	var webhookCfg *WebhookConfig
+	if hasWebhookFlags {
+		if source == "fs" {
+			return errors.New("--webhook and webhook auth flags are only supported for non-fs sources")
+		}
+		if !*webhookEnabled {
+			return errors.New("--webhook is required when specifying --webhook-token-env, --webhook-hmac-env, or --webhook-sig-header")
+		}
+		validatedWHTokenEnv := ""
+		if visited["webhook-token-env"] || *webhookTokenEnv != "" {
+			var err error
+			validatedWHTokenEnv, err = validateEnvVarName(*webhookTokenEnv)
+			if err != nil {
+				return err
+			}
+		}
+		validatedWHHMACEnv := ""
+		if visited["webhook-hmac-env"] || *webhookHMACEnv != "" {
+			var err error
+			validatedWHHMACEnv, err = validateEnvVarName(*webhookHMACEnv)
+			if err != nil {
+				return err
+			}
+		}
+		if validatedWHTokenEnv == "" && validatedWHHMACEnv == "" {
+			return errors.New("--webhook requires at least one of --webhook-token-env or --webhook-hmac-env")
+		}
+		sigHeader := strings.TrimSpace(*webhookSigHeader)
+		if strings.ContainsAny(sigHeader, "\r\n") {
+			return errors.New("--webhook-sig-header must not contain CR or LF")
+		}
+		webhookCfg = &WebhookConfig{
+			Enabled:         true,
+			TokenEnv:        validatedWHTokenEnv,
+			HMACSecretEnv:   validatedWHHMACEnv,
+			SignatureHeader: sigHeader,
+		}
+	}
+
 	targetMode := "session"
 	resolvedSession := strings.TrimSpace(*sessionID)
 	if *newConv {
@@ -398,6 +442,7 @@ func cmdAdd(args []string) error {
 		On:         onTypes,
 		Filter:     filters,
 		SecretEnv:  validatedSecretEnv,
+		Webhook:    webhookCfg,
 	}
 	if source != "fs" {
 		rule.Source = source
@@ -442,6 +487,15 @@ func cmdAdd(args []string) error {
 		}
 		if rule.SecretEnv != "" {
 			fmt.Printf("  SecretEnv: %s\n", rule.SecretEnv)
+		}
+		if rule.Webhook != nil && rule.Webhook.Enabled {
+			fmt.Printf("  Webhook:   enabled (/v1/webhooks/%s)\n", rule.ID)
+			if rule.Webhook.TokenEnv != "" {
+				fmt.Printf("  WHToken:   %s\n", rule.Webhook.TokenEnv)
+			}
+			if rule.Webhook.HMACSecretEnv != "" {
+				fmt.Printf("  WHHMAC:    %s (header=%s)\n", rule.Webhook.HMACSecretEnv, nonEmpty(rule.Webhook.SignatureHeader, defaultWebhookSignatureHeader))
+			}
 		}
 	}
 	if rule.TargetMode == "new_conversation" {
@@ -543,6 +597,19 @@ func cmdList(args []string) error {
 			}
 			if r.SecretEnv != "" {
 				fmt.Printf("  secret_env=%s\n", r.SecretEnv)
+			}
+			if r.Webhook != nil && r.Webhook.Enabled {
+				whLine := "  webhook=enabled"
+				if r.Webhook.TokenEnv != "" {
+					whLine += " token_env=" + r.Webhook.TokenEnv
+				}
+				if r.Webhook.HMACSecretEnv != "" {
+					whLine += " hmac_env=" + r.Webhook.HMACSecretEnv
+					if r.Webhook.SignatureHeader != "" {
+						whLine += " sig_header=" + r.Webhook.SignatureHeader
+					}
+				}
+				fmt.Println(whLine)
 			}
 		}
 		fmt.Printf("  target=%s triggered=%d last=%s status=%s\n", target, r.TriggeredCount, nonEmpty(r.LastTriggeredAt, "-"), nonEmpty(r.LastStatus, "-"))
@@ -1381,6 +1448,7 @@ func cmdDaemon(args []string) error {
 	homeDir := fs.String("home", "", "Override wake state directory")
 	pollStr := fs.String("poll", "500ms", "Interval for hot-reloading rules.json")
 	listenAddr := fs.String("listen", "", "Loopback IPC HTTP listen address (default: WAKE_IPC_ADDR or 127.0.0.1:0)")
+	webhookAddr := fs.String("webhook-addr", "", "Optional separate loopback HTTP listen address for webhooks (default: WAKE_WEBHOOK_ADDR, or empty to share IPC server)")
 	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err
 	}
@@ -1399,6 +1467,7 @@ func cmdDaemon(args []string) error {
 
 	d := NewDaemon(store, NewAgentAPIDispatcher(), poll)
 	d.ListenAddr = strings.TrimSpace(*listenAddr)
+	d.WebhookAddr = strings.TrimSpace(*webhookAddr)
 	return d.Run(ctx)
 }
 

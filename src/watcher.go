@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -322,8 +323,10 @@ type Daemon struct {
 	Dispatcher   Dispatcher
 	PollInterval time.Duration
 	ListenAddr   string
+	WebhookAddr  string
 	Bus          *EventBus
 	IPC          *IPCServer
+	Webhook      *WebhookServer
 	Supervisor   *ConnectorSupervisor
 
 	startedAt time.Time
@@ -366,6 +369,23 @@ func (d *Daemon) handleBusDispatch() {
 	}
 }
 
+// BoundWebhookAddr returns the active loopback address serving inbound webhooks.
+func (d *Daemon) BoundWebhookAddr() string {
+	d.mu.Lock()
+	wh := d.Webhook
+	ipc := d.IPC
+	d.mu.Unlock()
+	if wh != nil {
+		if addr := wh.Addr(); addr != "" {
+			return addr
+		}
+	}
+	if ipc != nil {
+		return ipc.Addr()
+	}
+	return ""
+}
+
 func (d *Daemon) Run(ctx context.Context) error {
 	// Ensure rules.json exists on startup for easy inspection.
 	if _, err := os.Stat(d.Store.RulesPath()); os.IsNotExist(err) {
@@ -378,6 +398,23 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.Supervisor != nil {
 		d.Supervisor.SetContext(ctx)
 	}
+
+	whAddr := strings.TrimSpace(d.WebhookAddr)
+	if whAddr == "" {
+		whAddr = strings.TrimSpace(os.Getenv("WAKE_WEBHOOK_ADDR"))
+	}
+	var wh *WebhookServer
+	if whAddr != "" {
+		var err error
+		wh, err = NewWebhookServer(whAddr, d.Store, d.Bus)
+		if err != nil {
+			return err
+		}
+		wh.SetBeforeIngest(func() {
+			d.syncRules(ctx)
+		})
+	}
+
 	ipc, err := NewIPCServer(d.Store, d.Bus, d.ListenAddr, d.activeRuleCount)
 	if err != nil {
 		return err
@@ -389,10 +426,40 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := ipc.Start(); err != nil {
 		return err
 	}
+	d.mu.Lock()
 	d.IPC = ipc
+	d.mu.Unlock()
 
-	log.Printf("wake daemon started (pid=%d, home=%s, ipc=%s, dispatcher=%s)",
-		os.Getpid(), d.Store.HomeDir, ipc.Addr(), d.Dispatcher.Describe())
+	if wh != nil {
+		if err := wh.Start(); err != nil {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = ipc.Shutdown(shutCtx)
+			cancel()
+			d.mu.Lock()
+			d.IPC = nil
+			d.mu.Unlock()
+			return err
+		}
+		d.mu.Lock()
+		d.Webhook = wh
+		d.mu.Unlock()
+		if err := d.Store.writeBytesAtomicMode(filepath.Join(d.Store.HomeDir, "webhook.addr"), []byte(wh.Addr()+"\n"), 0o600); err != nil {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = wh.Shutdown(shutCtx)
+			_ = ipc.Shutdown(shutCtx)
+			cancel()
+			d.mu.Lock()
+			d.Webhook = nil
+			d.IPC = nil
+			d.mu.Unlock()
+			return fmt.Errorf("write webhook.addr: %w", err)
+		}
+		log.Printf("wake daemon started (pid=%d, home=%s, ipc=%s, webhook=%s, dispatcher=%s)",
+			os.Getpid(), d.Store.HomeDir, ipc.Addr(), wh.Addr(), d.Dispatcher.Describe())
+	} else {
+		log.Printf("wake daemon started (pid=%d, home=%s, ipc=%s, dispatcher=%s)",
+			os.Getpid(), d.Store.HomeDir, ipc.Addr(), d.Dispatcher.Describe())
+	}
 
 	d.syncRules(ctx)
 	d.writeHeartbeat()
@@ -619,9 +686,24 @@ func (d *Daemon) writeHeartbeat() {
 }
 
 func (d *Daemon) shutdown() {
-	if d.IPC != nil {
+	d.mu.Lock()
+	wh := d.Webhook
+	ipc := d.IPC
+	d.Webhook = nil
+	d.IPC = nil
+	d.mu.Unlock()
+
+	if wh != nil {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := d.IPC.Shutdown(shutCtx); err != nil {
+		if err := wh.Shutdown(shutCtx); err != nil {
+			log.Printf("warn: webhook shutdown: %v", err)
+		}
+		cancel()
+		_ = os.Remove(filepath.Join(d.Store.HomeDir, "webhook.addr"))
+	}
+	if ipc != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := ipc.Shutdown(shutCtx); err != nil {
 			log.Printf("warn: ipc shutdown: %v", err)
 		}
 		cancel()

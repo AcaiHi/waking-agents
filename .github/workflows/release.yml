@@ -62,6 +62,7 @@ jobs:
             fi
             GOOS="${os}" GOARCH="${arch}" go build -ldflags "-s -w" -o "../dist/wake-source-github-${TAG}-${os}-${arch}${ext}" ./cmd/wake-source-github
             GOOS="${os}" GOARCH="${arch}" go build -ldflags "-s -w" -o "../dist/wake-source-gcs-${TAG}-${os}-${arch}${ext}" ./cmd/wake-source-gcs
+            GOOS="${os}" GOARCH="${arch}" go build -ldflags "-s -w" -o "../dist/wake-source-discord-${TAG}-${os}-${arch}${ext}" ./cmd/wake-source-discord
           done
           cd ../dist
           sha256sum wake-* > checksums.txt

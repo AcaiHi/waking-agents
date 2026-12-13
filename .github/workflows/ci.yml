@@ -79,5 +79,6 @@ jobs:
             fi
             GOOS="${os}" GOARCH="${arch}" go build -ldflags "-s -w" -o "../dist/wake-source-github-${os}-${arch}${ext}" ./cmd/wake-source-github
             GOOS="${os}" GOARCH="${arch}" go build -ldflags "-s -w" -o "../dist/wake-source-gcs-${os}-${arch}${ext}" ./cmd/wake-source-gcs
+            GOOS="${os}" GOARCH="${arch}" go build -ldflags "-s -w" -o "../dist/wake-source-discord-${os}-${arch}${ext}" ./cmd/wake-source-discord
           done
           ls -lh ../dist

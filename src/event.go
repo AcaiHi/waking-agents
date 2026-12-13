@@ -374,25 +374,29 @@ func (b *EventBus) Ingest(ctx context.Context, env EventEnvelope) IngestResponse
 		b.mu.Unlock()
 		return IngestResponse{EventID: env.ID, Results: []IngestResult{}}
 	}
-	candidates := make([]*ruleBusState, 0, len(b.states))
+	type ruleCandidate struct {
+		id string
+		st *ruleBusState
+	}
+	candidates := make([]ruleCandidate, 0, len(b.states))
 	for _, st := range b.states {
 		st.mu.Lock()
 		active := !st.stopped && !st.onceCompleted
 		rule := st.rule
 		st.mu.Unlock()
 		if active && rule.EffectiveSource() == env.Source && MatchEvent(rule, env) {
-			candidates = append(candidates, st)
+			candidates = append(candidates, ruleCandidate{id: rule.ID, st: st})
 		}
 	}
 	b.mu.Unlock()
 
 	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].rule.ID < candidates[j].rule.ID
+		return candidates[i].id < candidates[j].id
 	})
 
 	results := make([]IngestResult, 0, len(candidates))
-	for _, st := range candidates {
-		results = append(results, b.ingestIntoState(ctx, st, env))
+	for _, cand := range candidates {
+		results = append(results, b.ingestIntoState(ctx, cand.st, env))
 	}
 
 	return IngestResponse{
@@ -456,44 +460,46 @@ func parseRuleDurations(r Rule) (debounce, cooldown, dedupeWindow time.Duration,
 
 func (b *EventBus) ingestIntoState(ctx context.Context, st *ruleBusState, env EventEnvelope) IngestResult {
 	now := time.Now()
-	debounce, cooldown, dedupeWindow, err := parseRuleDurations(st.rule)
-	if err != nil {
-		return IngestResult{
-			RuleID:     st.rule.ID,
-			Status:     EventStatusError,
-			TargetMode: st.rule.TargetMode,
-			SessionID:  st.rule.SessionID,
-			Error:      err.Error(),
-		}
-	}
 
 	st.mu.Lock()
+	rule := st.rule
 	if st.stopped || st.onceCompleted {
 		st.mu.Unlock()
 		return IngestResult{
-			RuleID:     st.rule.ID,
+			RuleID:     rule.ID,
 			Status:     EventStatusIgnored,
-			TargetMode: st.rule.TargetMode,
-			SessionID:  st.rule.SessionID,
+			TargetMode: rule.TargetMode,
+			SessionID:  rule.SessionID,
 		}
 	}
-	if st.rule.Once && st.inFlightOnce {
+	debounce, cooldown, dedupeWindow, err := parseRuleDurations(rule)
+	if err != nil {
 		st.mu.Unlock()
 		return IngestResult{
-			RuleID:     st.rule.ID,
+			RuleID:     rule.ID,
+			Status:     EventStatusError,
+			TargetMode: rule.TargetMode,
+			SessionID:  rule.SessionID,
+			Error:      err.Error(),
+		}
+	}
+	if rule.Once && st.inFlightOnce {
+		st.mu.Unlock()
+		return IngestResult{
+			RuleID:     rule.ID,
 			Status:     EventStatusDeduped,
-			TargetMode: st.rule.TargetMode,
-			SessionID:  st.rule.SessionID,
+			TargetMode: rule.TargetMode,
+			SessionID:  rule.SessionID,
 		}
 	}
 
-	if b.dedupe.SeenOrAdd(st.rule.ID, env.DedupeKey, dedupeWindow, now) {
+	if b.dedupe.SeenOrAdd(rule.ID, env.DedupeKey, dedupeWindow, now) {
 		st.mu.Unlock()
 		return IngestResult{
-			RuleID:     st.rule.ID,
+			RuleID:     rule.ID,
 			Status:     EventStatusDeduped,
-			TargetMode: st.rule.TargetMode,
-			SessionID:  st.rule.SessionID,
+			TargetMode: rule.TargetMode,
+			SessionID:  rule.SessionID,
 		}
 	}
 
@@ -502,10 +508,10 @@ func (b *EventBus) ingestIntoState(ctx context.Context, st *ruleBusState, env Ev
 		b.scheduleTimerLocked(st, debounce, true)
 		st.mu.Unlock()
 		return IngestResult{
-			RuleID:     st.rule.ID,
+			RuleID:     rule.ID,
 			Status:     EventStatusDebounced,
-			TargetMode: st.rule.TargetMode,
-			SessionID:  st.rule.SessionID,
+			TargetMode: rule.TargetMode,
+			SessionID:  rule.SessionID,
 			RetryAfter: debounce.String(),
 		}
 	}
@@ -516,15 +522,15 @@ func (b *EventBus) ingestIntoState(ctx context.Context, st *ruleBusState, env Ev
 		b.scheduleTimerLocked(st, remaining, false)
 		st.mu.Unlock()
 		return IngestResult{
-			RuleID:     st.rule.ID,
+			RuleID:     rule.ID,
 			Status:     EventStatusCooldownDeferred,
-			TargetMode: st.rule.TargetMode,
-			SessionID:  st.rule.SessionID,
+			TargetMode: rule.TargetMode,
+			SessionID:  rule.SessionID,
 			RetryAfter: remaining.Round(time.Millisecond).String(),
 		}
 	}
 
-	if st.rule.Once {
+	if rule.Once {
 		st.inFlightOnce = true
 	}
 	st.lastFired = now
@@ -542,7 +548,6 @@ func (b *EventBus) ingestIntoState(ctx context.Context, st *ruleBusState, env Ev
 		st.timer = nil
 		st.timerGen++
 	}
-	rule := st.rule
 	st.mu.Unlock()
 
 	dispatchErr := b.dispatchBatch(ctx, rule, st, batch, now)
