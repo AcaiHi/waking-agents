@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 )
 
@@ -62,6 +63,8 @@ func main() {
 		err = cmdWait(args)
 	case "emit":
 		err = cmdEmit(args)
+	case "connectors":
+		err = cmdConnectors(args)
 	case "daemon":
 		err = cmdDaemon(args)
 	case "install-sidecar":
@@ -96,6 +99,8 @@ func printUsage() {
 Usage:
   wake add     [--source <name>] --path <dir|file> --prompt <text> [options]
   wake emit    --source <name> --type <event_type> [options]
+  wake connectors list   [--home <dir>] [--json]
+  wake connectors test   <name> [--rule <id>] [--on <t1,t2>] [--filter <k=v>] [--secret-env <VAR>] [--timeout 10s] [--home <dir>] [--json]
   wake list    [--all] [--json] [--home <dir>]
   wake remove  <rule-id> [--home <dir>]
   wake enable            <rule-id> [--home <dir>]
@@ -1086,6 +1091,289 @@ func cmdEmitWithInput(args []string, stdin io.Reader) error {
 		}
 	}
 	return nil
+}
+
+// ConnectorListItem represents one entry returned by `wake connectors list --json`.
+type ConnectorListItem struct {
+	Name        string   `json:"name"`
+	Origin      string   `json:"origin"`
+	Path        string   `json:"path"`
+	Args        []string `json:"args,omitempty"`
+	ActiveRules int      `json:"active_rules"`
+	Status      string   `json:"status"`
+}
+
+func printConnectorsUsage() {
+	fmt.Print(`Usage:
+  wake connectors list [--home <dir>] [--json]
+  wake connectors test <name> [--rule <id>] [--on <t1,t2>] [--filter <k=v>] [--secret-env <VAR>] [--timeout 10s] [--home <dir>] [--json]
+`)
+}
+
+func cmdConnectors(args []string) error {
+	if len(args) == 0 {
+		printConnectorsUsage()
+		return errors.New("usage: wake connectors <list|test> [options]")
+	}
+	sub := strings.ToLower(strings.TrimSpace(args[0]))
+	rest := args[1:]
+	switch sub {
+	case "list", "ls":
+		return cmdConnectorsList(rest)
+	case "test":
+		return cmdConnectorsTest(rest)
+	case "help", "-h", "--help":
+		printConnectorsUsage()
+		return nil
+	default:
+		printConnectorsUsage()
+		return fmt.Errorf("unknown connectors subcommand %q (expected list or test)", sub)
+	}
+}
+
+func summarizeConnectorStatus(activeRules int, live []ConnectorProcessStatus, daemonUp bool) string {
+	if !daemonUp {
+		return "stopped"
+	}
+	if len(live) == 0 {
+		if activeRules > 0 {
+			return "inactive"
+		}
+		return "available"
+	}
+	seen := map[string]bool{}
+	var states []string
+	for _, st := range live {
+		if st.State == "" || seen[st.State] {
+			continue
+		}
+		seen[st.State] = true
+		states = append(states, st.State)
+	}
+	if len(states) == 0 {
+		return "available"
+	}
+	sort.Strings(states)
+	return strings.Join(states, ",")
+}
+
+func buildConnectorsList(store *Store) ([]ConnectorListItem, error) {
+	discovered, err := DiscoverConnectors(store.HomeDir)
+	if err != nil {
+		return nil, err
+	}
+	rf, err := store.LoadRules()
+	if err != nil {
+		return nil, err
+	}
+
+	activeCounts := map[string]int{}
+	for _, r := range rf.Rules {
+		if r.Enabled {
+			src := r.EffectiveSource()
+			if src != "fs" {
+				activeCounts[src]++
+			}
+		}
+	}
+
+	liveStatuses, daemonUp := queryDaemonConnectors(store)
+	liveBySource := map[string][]ConnectorProcessStatus{}
+	for _, st := range liveStatuses {
+		liveBySource[st.Source] = append(liveBySource[st.Source], st)
+	}
+
+	items := make([]ConnectorListItem, 0, len(discovered))
+	for _, d := range discovered {
+		active := activeCounts[d.Name]
+		items = append(items, ConnectorListItem{
+			Name:        d.Name,
+			Origin:      d.Origin,
+			Path:        d.Path,
+			Args:        d.Args,
+			ActiveRules: active,
+			Status:      summarizeConnectorStatus(active, liveBySource[d.Name], daemonUp),
+		})
+	}
+	return items, nil
+}
+
+func cmdConnectorsList(args []string) error {
+	fs := flag.NewFlagSet("connectors list", flag.ContinueOnError)
+	homeDir := fs.String("home", "", "Override wake state directory")
+	jsonOut := fs.Bool("json", false, "Output discovered connectors as JSON")
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
+		return err
+	}
+
+	store, err := NewStore(*homeDir)
+	if err != nil {
+		return err
+	}
+	items, err := buildConnectorsList(store)
+	if err != nil {
+		return err
+	}
+
+	if *jsonOut {
+		return printJSON(items)
+	}
+	if len(items) == 0 {
+		fmt.Println("No connectors found in connectors.json, connectors/, or PATH.")
+		return nil
+	}
+
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "NAME\tORIGIN\tACTIVE_RULES\tSTATUS\tPATH")
+	for _, item := range items {
+		cmdDisp := item.Path
+		if len(item.Args) > 0 {
+			cmdDisp += " " + strings.Join(item.Args, " ")
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n",
+			item.Name, item.Origin, item.ActiveRules, item.Status, cmdDisp)
+	}
+	return tw.Flush()
+}
+
+func cmdConnectorsTest(args []string) error {
+	fs := flag.NewFlagSet("connectors test", flag.ContinueOnError)
+	homeDir := fs.String("home", "", "Override wake state directory")
+	ruleID := fs.String("rule", "", "Load settings from an existing rule ID")
+	onCSV := fs.String("on", "", "Comma-separated event types (e.g. pr.opened,pr.*)")
+	var filterSpecs stringSliceFlag
+	fs.Var(&filterSpecs, "filter", "Key=value filter (repeatable or comma-separated)")
+	secretEnv := fs.String("secret-env", "", "Environment variable name holding connector secret")
+	timeoutStr := fs.String("timeout", "10s", "Collection timeout before graceful stop (e.g. 5s, 10s)")
+	jsonOut := fs.Bool("json", false, "Output test result as JSON")
+
+	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return errors.New("usage: wake connectors test <name> [--rule <id>] [--on <t1,t2>] [--filter <k=v>] [--secret-env <VAR>] [--timeout 10s] [--home <dir>] [--json]")
+	}
+
+	source, err := validateConnectorSourceName(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	if source == "fs" {
+		return errors.New("connector name cannot be \"fs\"")
+	}
+
+	timeout, err := parseDurationOrDefault(*timeoutStr, 10*time.Second)
+	if err != nil {
+		return fmt.Errorf("invalid --timeout: %w", err)
+	}
+	if timeout <= 0 {
+		return errors.New("--timeout must be greater than 0")
+	}
+
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	store, err := NewStore(*homeDir)
+	if err != nil {
+		return err
+	}
+
+	testRule := Rule{
+		ID:     "test-" + source,
+		Source: source,
+	}
+	if strings.TrimSpace(*ruleID) != "" {
+		rf, loadErr := store.LoadRules()
+		if loadErr != nil {
+			return loadErr
+		}
+		targetID := strings.TrimSpace(*ruleID)
+		found := false
+		for _, r := range rf.Rules {
+			if r.ID == targetID {
+				if r.EffectiveSource() != source {
+					return fmt.Errorf("rule %q has source %q, expected %q", r.ID, r.EffectiveSource(), source)
+				}
+				testRule = r
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("rule %q not found", targetID)
+		}
+	}
+
+	if visited["on"] {
+		testRule.On = normalizeOnTypes(parseCSV(*onCSV))
+	}
+	if len(filterSpecs) > 0 {
+		parsedFilters, filterErr := parseFilterSpecs(filterSpecs)
+		if filterErr != nil {
+			return filterErr
+		}
+		if testRule.Filter == nil {
+			testRule.Filter = parsedFilters
+		} else {
+			merged := make(map[string]string, len(testRule.Filter)+len(parsedFilters))
+			for k, v := range testRule.Filter {
+				merged[k] = v
+			}
+			for k, v := range parsedFilters {
+				merged[k] = v
+			}
+			testRule.Filter = merged
+		}
+	}
+	if visited["secret-env"] {
+		if strings.TrimSpace(*secretEnv) == "" {
+			testRule.SecretEnv = ""
+		} else {
+			validated, envErr := validateEnvVarName(*secretEnv)
+			if envErr != nil {
+				return envErr
+			}
+			testRule.SecretEnv = validated
+		}
+	}
+
+	secret := ""
+	if testRule.SecretEnv != "" {
+		if _, envErr := validateEnvVarName(testRule.SecretEnv); envErr != nil {
+			return errors.New("invalid secret_env configuration")
+		}
+		secret = os.Getenv(testRule.SecretEnv)
+		if strings.TrimSpace(secret) == "" {
+			return fmt.Errorf("missing or empty env var %s", testRule.SecretEnv)
+		}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	res, runErr := RunConnectorTest(ctx, store.HomeDir, testRule, secret, timeout)
+	if *jsonOut {
+		if printErr := printJSON(res); printErr != nil {
+			return printErr
+		}
+		return runErr
+	}
+
+	fmt.Printf("Connector: %s (%s: %s)\n", res.Connector, res.Origin, res.Path)
+	fmt.Printf("Rule ID:   %s | Timeout: %s | Events: %d\n", res.RuleID, res.Timeout, len(res.Events))
+	for _, w := range res.Warnings {
+		fmt.Printf("  warn: %s\n", w)
+	}
+	for _, line := range res.Stderr {
+		fmt.Printf("  stderr: %s\n", line)
+	}
+	for i, ev := range res.Events {
+		fmt.Printf("  [%d] id=%s type=%s actor=%s title=%q dedupe=%s\n",
+			i+1, ev.ID, ev.EventType, nonEmpty(ev.Actor, "-"), ev.Title, nonEmpty(ev.DedupeKey, "-"))
+	}
+	return runErr
 }
 
 func cmdDaemon(args []string) error {
