@@ -15,44 +15,58 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
-// ruleConfigFingerprint hashes only the fields that affect watcher runtime behavior.
+// ruleConfigFingerprint hashes only the fields that affect watcher/bus/connector runtime behavior.
 // Runtime metadata updates (triggered_count, last_triggered_at) do not trigger a rebuild.
 func ruleConfigFingerprint(r Rule) string {
 	type fp struct {
-		Enabled    bool     `json:"enabled"`
-		Name       string   `json:"name"`
-		Path       string   `json:"path"`
-		IsFile     bool     `json:"is_file"`
-		Recursive  bool     `json:"recursive"`
-		Events     []string `json:"events"`
-		Globs      []string `json:"globs"`
-		Ignores    []string `json:"ignores"`
-		Debounce   string   `json:"debounce"`
-		Cooldown   string   `json:"cooldown"`
-		Once       bool     `json:"once"`
-		TargetMode string   `json:"target_mode"`
-		SessionID  string   `json:"session_id"`
-		AsUser     bool     `json:"as_user"`
-		Model      string   `json:"model"`
-		Prompt     string   `json:"prompt"`
+		Enabled         bool              `json:"enabled"`
+		Name            string            `json:"name"`
+		Source          string            `json:"source"`
+		Path            string            `json:"path"`
+		IsFile          bool              `json:"is_file"`
+		Recursive       bool              `json:"recursive"`
+		Events          []string          `json:"events"`
+		Globs           []string          `json:"globs"`
+		Ignores         []string          `json:"ignores"`
+		On              []string          `json:"on"`
+		Filter          map[string]string `json:"filter"`
+		Debounce        string            `json:"debounce"`
+		Cooldown        string            `json:"cooldown"`
+		DedupeWindow    string            `json:"dedupe_window"`
+		Once            bool              `json:"once"`
+		TargetMode      string            `json:"target_mode"`
+		SessionID       string            `json:"session_id"`
+		AsUser          bool              `json:"as_user"`
+		Model           string            `json:"model"`
+		Prompt          string            `json:"prompt"`
+		SecretEnv       string            `json:"secret_env"`
+		Webhook         *WebhookConfig    `json:"webhook,omitempty"`
+		ConnectorConfig map[string]any    `json:"connector_config,omitempty"`
 	}
 	b, _ := json.Marshal(fp{
-		Enabled:    r.Enabled,
-		Name:       r.Name,
-		Path:       r.Path,
-		IsFile:     r.IsFile,
-		Recursive:  r.Recursive,
-		Events:     r.Events,
-		Globs:      r.Globs,
-		Ignores:    r.Ignores,
-		Debounce:   r.Debounce,
-		Cooldown:   r.Cooldown,
-		Once:       r.Once,
-		TargetMode: r.TargetMode,
-		SessionID:  r.SessionID,
-		AsUser:     r.AsUser,
-		Model:      r.Model,
-		Prompt:     r.Prompt,
+		Enabled:         r.Enabled,
+		Name:            r.Name,
+		Source:          r.EffectiveSource(),
+		Path:            r.Path,
+		IsFile:          r.IsFile,
+		Recursive:       r.Recursive,
+		Events:          r.Events,
+		Globs:           r.Globs,
+		Ignores:         r.Ignores,
+		On:              r.On,
+		Filter:          r.Filter,
+		Debounce:        r.Debounce,
+		Cooldown:        r.Cooldown,
+		DedupeWindow:    r.DedupeWindow,
+		Once:            r.Once,
+		TargetMode:      r.TargetMode,
+		SessionID:       r.SessionID,
+		AsUser:          r.AsUser,
+		Model:           r.Model,
+		Prompt:          r.Prompt,
+		SecretEnv:       r.SecretEnv,
+		Webhook:         r.Webhook,
+		ConnectorConfig: r.ConnectorConfig,
 	})
 	return string(b)
 }
@@ -302,13 +316,17 @@ func (rw *ruleWatcher) flush() {
 	rw.onTrigger(rw.rule, changes, now)
 }
 
-// Daemon coordinates hot-reloading rules, managing active watchers, dispatching notifications, and heartbeat.
+// Daemon coordinates hot-reloading rules, managing active watchers, EventBus, IPC server, and heartbeat.
 type Daemon struct {
 	Store        *Store
 	Dispatcher   Dispatcher
 	PollInterval time.Duration
+	ListenAddr   string
+	Bus          *EventBus
+	IPC          *IPCServer
 
 	startedAt time.Time
+	syncMu    sync.Mutex
 	mu        sync.Mutex
 	watchers  map[string]*ruleWatcher
 	wg        sync.WaitGroup
@@ -318,13 +336,16 @@ func NewDaemon(store *Store, dispatcher Dispatcher, pollInterval time.Duration) 
 	if pollInterval <= 0 {
 		pollInterval = 500 * time.Millisecond
 	}
-	return &Daemon{
+	d := &Daemon{
 		Store:        store,
 		Dispatcher:   dispatcher,
 		PollInterval: pollInterval,
 		startedAt:    time.Now(),
 		watchers:     map[string]*ruleWatcher{},
 	}
+	d.Bus = NewEventBus(store, dispatcher, &d.wg)
+	d.Bus.onDispatch = d.writeHeartbeat
+	return d
 }
 
 func (d *Daemon) Run(ctx context.Context) error {
@@ -333,8 +354,23 @@ func (d *Daemon) Run(ctx context.Context) error {
 		_, _ = d.Store.UpdateRules(func(rf *RuleFile) error { return nil })
 	}
 
-	log.Printf("wake daemon started (pid=%d, home=%s, dispatcher=%s)",
-		os.Getpid(), d.Store.HomeDir, d.Dispatcher.Describe())
+	if d.Bus != nil {
+		d.Bus.SetContext(ctx)
+	}
+	ipc, err := NewIPCServer(d.Store, d.Bus, d.ListenAddr, d.activeRuleCount)
+	if err != nil {
+		return err
+	}
+	ipc.SetBeforeIngest(func() {
+		d.syncRules(ctx)
+	})
+	if err := ipc.Start(); err != nil {
+		return err
+	}
+	d.IPC = ipc
+
+	log.Printf("wake daemon started (pid=%d, home=%s, ipc=%s, dispatcher=%s)",
+		os.Getpid(), d.Store.HomeDir, ipc.Addr(), d.Dispatcher.Describe())
 
 	d.syncRules(ctx)
 	d.writeHeartbeat()
@@ -357,25 +393,49 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 }
 
+func (d *Daemon) activeRuleCount() int {
+	d.mu.Lock()
+	fsCount := len(d.watchers)
+	d.mu.Unlock()
+	busCount := 0
+	if d.Bus != nil {
+		busCount = d.Bus.ActiveRuleCount()
+	}
+	return fsCount + busCount
+}
+
 func (d *Daemon) syncRules(ctx context.Context) {
+	d.syncMu.Lock()
+	defer d.syncMu.Unlock()
+
 	rf, err := d.Store.LoadRules()
 	if err != nil {
 		log.Printf("warn: load rules failed: %v", err)
 		return
 	}
 
-	desired := map[string]Rule{}
+	desiredFS := map[string]Rule{}
+	var nonFSRules []Rule
 	for _, r := range rf.Rules {
-		if r.Enabled {
-			desired[r.ID] = r
+		if !r.Enabled {
+			continue
+		}
+		if r.EffectiveSource() == "fs" {
+			desiredFS[r.ID] = r
+		} else {
+			nonFSRules = append(nonFSRules, r)
 		}
 	}
 
+	if d.Bus != nil {
+		d.Bus.SyncRules(nonFSRules)
+	}
+
 	d.mu.Lock()
-	// Stop removed, disabled, or modified rules.
+	// Stop removed, disabled, or modified fs rules.
 	var toStop []*ruleWatcher
 	for id, existing := range d.watchers {
-		next, ok := desired[id]
+		next, ok := desiredFS[id]
 		if !ok || ruleConfigFingerprint(next) != existing.fingerprint {
 			delete(d.watchers, id)
 			toStop = append(toStop, existing)
@@ -388,8 +448,8 @@ func (d *Daemon) syncRules(ctx context.Context) {
 		rw.stop()
 	}
 
-	// Start newly enabled or modified rules.
-	for id, rule := range desired {
+	// Start newly enabled or modified fs rules.
+	for id, rule := range desiredFS {
 		d.mu.Lock()
 		_, exists := d.watchers[id]
 		d.mu.Unlock()
@@ -514,6 +574,9 @@ func (d *Daemon) writeHeartbeat() {
 		dirs += rw.watchedCount()
 	}
 	d.mu.Unlock()
+	if d.Bus != nil {
+		active += d.Bus.ActiveRuleCount()
+	}
 
 	hb := DaemonHeartbeat{
 		PID:          os.Getpid(),
@@ -529,6 +592,14 @@ func (d *Daemon) writeHeartbeat() {
 }
 
 func (d *Daemon) shutdown() {
+	if d.IPC != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := d.IPC.Shutdown(shutCtx); err != nil {
+			log.Printf("warn: ipc shutdown: %v", err)
+		}
+		cancel()
+	}
+
 	d.mu.Lock()
 	list := make([]*ruleWatcher, 0, len(d.watchers))
 	for _, rw := range d.watchers {
@@ -539,6 +610,9 @@ func (d *Daemon) shutdown() {
 
 	for _, rw := range list {
 		rw.stop()
+	}
+	if d.Bus != nil {
+		d.Bus.Shutdown()
 	}
 	d.wg.Wait()
 	d.Store.RemoveHeartbeat()
