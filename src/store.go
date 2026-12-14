@@ -64,6 +64,7 @@ type Rule struct {
 	On           []string          `json:"on,omitempty"`
 	Filter       map[string]string `json:"filter,omitempty"`
 	DedupeWindow string            `json:"dedupe_window,omitempty"`
+	ExpiresAt    string            `json:"expires_at,omitempty"`
 	Webhook      *WebhookConfig    `json:"webhook,omitempty"`
 }
 
@@ -74,6 +75,38 @@ func (r Rule) EffectiveSource() string {
 		return "fs"
 	}
 	return s
+}
+
+// ParseExpiresAt parses the rule's optional RFC3339 expiration timestamp.
+// It returns (zero, false, nil) when expires_at is empty, or a non-nil error when malformed.
+func (r Rule) ParseExpiresAt() (time.Time, bool, error) {
+	raw := strings.TrimSpace(r.ExpiresAt)
+	if raw == "" {
+		return time.Time{}, false, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("invalid expires_at %q: %w", r.ExpiresAt, err)
+	}
+	return t, true, nil
+}
+
+// ExpiresAtTime parses the rule's optional RFC3339 expiration timestamp.
+func (r Rule) ExpiresAtTime() (time.Time, bool) {
+	t, ok, err := r.ParseExpiresAt()
+	if err != nil || !ok {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// IsExpiredAt reports whether the rule has an expires_at timestamp at or before now.
+func (r Rule) IsExpiredAt(now time.Time) bool {
+	exp, ok := r.ExpiresAtTime()
+	if !ok {
+		return false
+	}
+	return !now.Before(exp)
 }
 
 // RuleFile is the persisted JSON container for all rules.

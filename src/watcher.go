@@ -34,6 +34,7 @@ func ruleConfigFingerprint(r Rule) string {
 		Debounce     string            `json:"debounce"`
 		Cooldown     string            `json:"cooldown"`
 		DedupeWindow string            `json:"dedupe_window"`
+		ExpiresAt    string            `json:"expires_at,omitempty"`
 		Once         bool              `json:"once"`
 		TargetMode   string            `json:"target_mode"`
 		SessionID    string            `json:"session_id"`
@@ -57,6 +58,7 @@ func ruleConfigFingerprint(r Rule) string {
 		Debounce:     r.Debounce,
 		Cooldown:     r.Cooldown,
 		DedupeWindow: r.DedupeWindow,
+		ExpiresAt:    r.ExpiresAt,
 		Once:         r.Once,
 		TargetMode:   r.TargetMode,
 		SessionID:    r.SessionID,
@@ -324,12 +326,13 @@ type Daemon struct {
 	IPC          *IPCServer
 	Webhook      *WebhookServer
 
-	startedAt time.Time
-	syncMu    sync.Mutex
-	mu        sync.Mutex
-	watchers  map[string]*ruleWatcher
-	wg        sync.WaitGroup
-	syncCh    chan struct{}
+	startedAt       time.Time
+	syncMu          sync.Mutex
+	warnedBadExpiry map[string]string // guarded by syncMu
+	mu              sync.Mutex
+	watchers        map[string]*ruleWatcher
+	wg              sync.WaitGroup
+	syncCh          chan struct{}
 }
 
 func NewDaemon(store *Store, dispatcher Dispatcher, pollInterval time.Duration) *Daemon {
@@ -337,12 +340,13 @@ func NewDaemon(store *Store, dispatcher Dispatcher, pollInterval time.Duration) 
 		pollInterval = 500 * time.Millisecond
 	}
 	d := &Daemon{
-		Store:        store,
-		Dispatcher:   dispatcher,
-		PollInterval: pollInterval,
-		startedAt:    time.Now(),
-		watchers:     map[string]*ruleWatcher{},
-		syncCh:       make(chan struct{}, 1),
+		Store:           store,
+		Dispatcher:      dispatcher,
+		PollInterval:    pollInterval,
+		startedAt:       time.Now(),
+		warnedBadExpiry: map[string]string{},
+		watchers:        map[string]*ruleWatcher{},
+		syncCh:          make(chan struct{}, 1),
 	}
 	d.Bus = NewEventBus(store, dispatcher, &d.wg)
 	d.Bus.onDispatch = d.handleBusDispatch
@@ -491,10 +495,59 @@ func (d *Daemon) syncRules(ctx context.Context) {
 		return
 	}
 
+	now := time.Now()
+	if d.warnedBadExpiry == nil {
+		d.warnedBadExpiry = map[string]string{}
+	}
+	seenRules := make(map[string]bool, len(rf.Rules))
+	var expiredIDs []string
+	for _, r := range rf.Rules {
+		seenRules[r.ID] = true
+		if _, _, parseErr := r.ParseExpiresAt(); parseErr != nil {
+			if d.warnedBadExpiry[r.ID] != r.ExpiresAt {
+				log.Printf("[rule=%s] warn: ignoring malformed expires_at %q: %v", r.ID, r.ExpiresAt, parseErr)
+				d.warnedBadExpiry[r.ID] = r.ExpiresAt
+			}
+		} else {
+			delete(d.warnedBadExpiry, r.ID)
+		}
+		if r.Enabled && r.IsExpiredAt(now) {
+			expiredIDs = append(expiredIDs, r.ID)
+		}
+	}
+	for id := range d.warnedBadExpiry {
+		if !seenRules[id] {
+			delete(d.warnedBadExpiry, id)
+		}
+	}
+	if len(expiredIDs) > 0 {
+		expiredSet := make(map[string]bool, len(expiredIDs))
+		for _, id := range expiredIDs {
+			expiredSet[id] = true
+		}
+		updated, expErr := d.Store.UpdateRules(func(cur *RuleFile) error {
+			ts := now.Format(time.RFC3339)
+			for i := range cur.Rules {
+				if expiredSet[cur.Rules[i].ID] && cur.Rules[i].Enabled && cur.Rules[i].IsExpiredAt(now) {
+					cur.Rules[i].Enabled = false
+					cur.Rules[i].LastStatus = "expired"
+					cur.Rules[i].UpdatedAt = ts
+					log.Printf("[rule=%s] expired at %s; disabling", cur.Rules[i].ID, cur.Rules[i].ExpiresAt)
+				}
+			}
+			return nil
+		})
+		if expErr != nil {
+			log.Printf("warn: persist expired rules failed: %v", expErr)
+		} else {
+			rf = updated
+		}
+	}
+
 	desiredFS := map[string]Rule{}
 	var nonFSRules []Rule
 	for _, r := range rf.Rules {
-		if !r.Enabled {
+		if !r.Enabled || r.IsExpiredAt(now) {
 			continue
 		}
 		if r.EffectiveSource() == "fs" {
@@ -553,9 +606,16 @@ func (d *Daemon) syncRules(ctx context.Context) {
 		log.Printf("[rule=%s] watching %s (recursive=%v, once=%v, dirs=%d)",
 			rule.ID, rule.Path, rule.Recursive, rule.Once, rw.watchedCount())
 	}
+
+	if len(expiredIDs) > 0 {
+		d.writeHeartbeat()
+	}
 }
 
 func (d *Daemon) handleTrigger(ctx context.Context, rule Rule, changes []string, at time.Time) {
+	if rule.IsExpiredAt(at) {
+		return
+	}
 	rendered := renderPrompt(rule, changes, at)
 	res, err := d.Dispatcher.Dispatch(ctx, rule, rendered, changes)
 
@@ -587,10 +647,13 @@ func (d *Daemon) handleTrigger(ctx context.Context, rule Rule, changes []string,
 	_, updateErr := d.Store.UpdateRules(func(rf *RuleFile) error {
 		for i := range rf.Rules {
 			if rf.Rules[i].ID == rule.ID {
+				alreadyExpired := !rf.Rules[i].Enabled && rf.Rules[i].LastStatus == "expired"
 				rf.Rules[i].TriggeredCount++
 				rf.Rules[i].LastTriggeredAt = at.Format(time.RFC3339)
 				rf.Rules[i].UpdatedAt = time.Now().Format(time.RFC3339)
-				rf.Rules[i].LastStatus = rec.Status
+				if !alreadyExpired {
+					rf.Rules[i].LastStatus = rec.Status
+				}
 				rf.Rules[i].LastError = rec.Error
 				if err == nil && rf.Rules[i].Once {
 					rf.Rules[i].Enabled = false

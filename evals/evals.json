@@ -103,6 +103,19 @@
     ]
   },
   {
+    "skills": [
+      "waking-agents"
+    ],
+    "query": "幫我建一條只存活 4 小時的 CI 重複監聽規則，上線前先用 dry-run 檢查 filter 與 Prompt 展開對不對，到期後再自動清掉",
+    "files": [],
+    "gap_without_skill": "Without Rule TTL (--expires-in/--until) and wake emit --dry-run, temporary repeat rules linger forever in rules.json and testing filters triggers noisy live wakeups or pollutes dedupe state.",
+    "expected_behavior": [
+      "Registers a time-bounded repeat rule with `wake add --source ci --on ... --repeat --expires-in 4h --prompt ...` (or `--until <RFC3339>`)",
+      "Validates matching, skipped reasons, and rendered prompt via `wake emit --dry-run --json` with zero dispatches and zero dedupe cache pollution",
+      "Relies on daemon auto-expiration (`[EXPIRED]`) and `wake prune` reclamation (offline or online) while keeping `wake` core free of browser CORS bloat"
+    ]
+  },
+  {
     "skills": [],
     "query": "每天早上 9 點定時幫我摘要收件匣信件",
     "files": [],

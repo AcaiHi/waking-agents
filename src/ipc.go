@@ -256,6 +256,12 @@ func (s *IPCServer) handleEmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.callBeforeIngest()
+	dryRunParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("dry_run")))
+	if dryRunParam == "1" || dryRunParam == "true" {
+		resp := s.bus.DryRun(env)
+		writeJSONResponse(w, http.StatusOK, resp)
+		return
+	}
 	resp := s.bus.Ingest(r.Context(), env)
 	writeJSONResponse(w, http.StatusOK, resp)
 }

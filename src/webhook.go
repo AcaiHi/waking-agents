@@ -232,12 +232,13 @@ func handleWebhookRequest(w http.ResponseWriter, r *http.Request, store *Store, 
 }
 
 func lookupWebhookRule(store *Store, bus *EventBus, ruleID string) (Rule, bool) {
+	now := time.Now()
 	if store != nil {
 		rf, err := store.LoadRules()
 		if err == nil {
 			for _, r := range rf.Rules {
 				if r.ID == ruleID {
-					if !r.Enabled || r.EffectiveSource() == "fs" || r.Webhook == nil || !r.Webhook.Enabled {
+					if !r.Enabled || r.IsExpiredAt(now) || r.EffectiveSource() == "fs" || r.Webhook == nil || !r.Webhook.Enabled {
 						return Rule{}, false
 					}
 					return r, true
@@ -258,7 +259,7 @@ func lookupWebhookRule(store *Store, bus *EventBus, ruleID string) (Rule, bool) 
 			st.mu.Unlock()
 		}
 		bus.mu.Unlock()
-		if ok && active && r.Enabled && r.EffectiveSource() != "fs" && r.Webhook != nil && r.Webhook.Enabled {
+		if ok && active && r.Enabled && !r.IsExpiredAt(now) && r.EffectiveSource() != "fs" && r.Webhook != nil && r.Webhook.Enabled {
 			return r, true
 		}
 	}
