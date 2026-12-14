@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -106,6 +107,8 @@ func (ws *WebhookServer) Start() error {
 	srv := &http.Server{
 		Handler:           ws.mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	ws.mu.Lock()
 	ws.listener = ln
@@ -337,18 +340,33 @@ func verifyWebhookAuth(r *http.Request, body []byte, cfg *WebhookConfig) (int, s
 }
 
 func constantTimeStringEqual(a, b string) bool {
-	if len(a) != len(b) {
-		return false
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+var eventEnvelopeKnownKeys = map[string]struct{}{
+	"id":         {},
+	"source":     {},
+	"event_type": {},
+	"dedupe_key": {},
+	"timestamp":  {},
+	"actor":      {},
+	"title":      {},
+	"url":        {},
+	"summary":    {},
+	"payload":    {},
+	"meta":       {},
+}
+
+func hasNonEnvelopeKeys(rawObj map[string]json.RawMessage) bool {
+	for k := range rawObj {
+		if _, known := eventEnvelopeKnownKeys[k]; !known {
+			return true
+		}
 	}
-	return hmac.Equal([]byte(a), []byte(b))
+	return false
 }
 
 func normalizeWebhookEvent(r *http.Request, body []byte, rule Rule) (EventEnvelope, error) {
-	ghEvent := strings.TrimSpace(r.Header.Get("X-GitHub-Event"))
-	if ghEvent != "" {
-		return normalizeGitHubWebhook(r, body, ghEvent)
-	}
-
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || !json.Valid(trimmed) {
 		return EventEnvelope{}, errors.New("invalid JSON webhook body")
@@ -372,8 +390,12 @@ func normalizeWebhookEvent(r *http.Request, body []byte, rule Rule) (EventEnvelo
 				if strings.TrimSpace(env.Source) == "" {
 					env.Source = rule.EffectiveSource()
 				}
-				if strings.TrimSpace(env.DedupeKey) == "" {
+				if env.DedupeKey == "" {
 					env.DedupeKey = deliveryID
+				}
+				// Preserve custom business fields when a third-party JSON object uses top-level "event_type" without an explicit "payload" field.
+				if len(bytes.TrimSpace(env.Payload)) == 0 && hasNonEnvelopeKeys(rawObj) {
+					env.Payload = append(json.RawMessage(nil), trimmed...)
 				}
 				if err := env.Normalize(); err != nil {
 					return EventEnvelope{}, err
@@ -383,9 +405,18 @@ func normalizeWebhookEvent(r *http.Request, body []byte, rule Rule) (EventEnvelo
 		}
 	}
 
+	rawEventType := r.Header.Get("X-Event-Type")
+	if hasControlChars(rawEventType) {
+		return EventEnvelope{}, errors.New("invalid X-Event-Type: must not contain control characters or newlines")
+	}
+	eventType := strings.ToLower(strings.TrimSpace(rawEventType))
+	if eventType == "" {
+		eventType = "webhook.received"
+	}
+
 	env := EventEnvelope{
 		Source:    rule.EffectiveSource(),
-		EventType: "webhook.received",
+		EventType: eventType,
 		DedupeKey: deliveryID,
 		Payload:   append(json.RawMessage(nil), trimmed...),
 	}
@@ -397,263 +428,10 @@ func normalizeWebhookEvent(r *http.Request, body []byte, rule Rule) (EventEnvelo
 
 func firstNonEmptyHeader(r *http.Request, names ...string) string {
 	for _, name := range names {
-		if v := strings.TrimSpace(r.Header.Get(name)); v != "" {
-			return v
+		raw := r.Header.Get(name)
+		if strings.TrimSpace(raw) != "" || hasControlChars(raw) {
+			return raw
 		}
 	}
 	return ""
-}
-
-func normalizeGitHubWebhook(r *http.Request, body []byte, rawEvent string) (EventEnvelope, error) {
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 || !json.Valid(trimmed) {
-		return EventEnvelope{}, errors.New("invalid GitHub webhook JSON payload")
-	}
-	var obj map[string]any
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	if err := dec.Decode(&obj); err != nil || obj == nil {
-		return EventEnvelope{}, errors.New("GitHub webhook payload must be a JSON object")
-	}
-
-	ghEvent := strings.ToLower(strings.TrimSpace(rawEvent))
-	action := strings.ToLower(strings.TrimSpace(mapString(obj, "action")))
-	eventType := mapGitHubWebhookEventType(ghEvent, action, obj)
-
-	deliveryID := strings.TrimSpace(r.Header.Get("X-GitHub-Delivery"))
-	actor := firstNonEmptyString(
-		nestedString(obj, "sender", "login"),
-		nestedString(obj, "pull_request", "user", "login"),
-		nestedString(obj, "issue", "user", "login"),
-		nestedString(obj, "comment", "user", "login"),
-		nestedString(obj, "pusher", "name"),
-		nestedString(obj, "check_run", "app", "slug"),
-	)
-
-	title := firstNonEmptyString(
-		nestedString(obj, "pull_request", "title"),
-		nestedString(obj, "issue", "title"),
-		nestedString(obj, "check_run", "output", "title"),
-		nestedString(obj, "check_run", "name"),
-		nestedString(obj, "release", "name"),
-		nestedString(obj, "release", "tag_name"),
-		nestedString(obj, "workflow_run", "name"),
-		firstLine(nestedString(obj, "head_commit", "message")),
-		nestedString(obj, "repository", "full_name"),
-	)
-
-	urlStr := firstNonEmptyString(
-		nestedString(obj, "comment", "html_url"),
-		nestedString(obj, "pull_request", "html_url"),
-		nestedString(obj, "issue", "html_url"),
-		nestedString(obj, "check_run", "html_url"),
-		nestedString(obj, "release", "html_url"),
-		nestedString(obj, "workflow_run", "html_url"),
-		mapString(obj, "compare"),
-		nestedString(obj, "repository", "html_url"),
-	)
-
-	summary := buildGitHubWebhookSummary(ghEvent, eventType, actor, obj)
-
-	meta := map[string]any{
-		"github_event": ghEvent,
-	}
-	if deliveryID != "" {
-		meta["delivery_id"] = deliveryID
-	}
-	if action != "" {
-		meta["action"] = action
-	}
-	if repo := nestedString(obj, "repository", "full_name"); repo != "" {
-		meta["repo"] = repo
-	}
-	if senderType := nestedString(obj, "sender", "type"); senderType != "" {
-		meta["sender_type"] = senderType
-	}
-	if prNum := nestedString(obj, "pull_request", "number"); prNum != "" {
-		meta["number"] = prNum
-	} else if issNum := nestedString(obj, "issue", "number"); issNum != "" {
-		meta["number"] = issNum
-	}
-	if baseRef := nestedString(obj, "pull_request", "base", "ref"); baseRef != "" {
-		meta["base_ref"] = baseRef
-	}
-	if headRef := nestedString(obj, "pull_request", "head", "ref"); headRef != "" {
-		meta["head_ref"] = headRef
-	}
-
-	env := EventEnvelope{
-		Source:    "github",
-		EventType: eventType,
-		DedupeKey: deliveryID,
-		Actor:     actor,
-		Title:     title,
-		URL:       urlStr,
-		Summary:   summary,
-		Payload:   append(json.RawMessage(nil), trimmed...),
-		Meta:      meta,
-	}
-	if err := env.Normalize(); err != nil {
-		return EventEnvelope{}, err
-	}
-	return env, nil
-}
-
-func mapGitHubWebhookEventType(ghEvent, action string, obj map[string]any) string {
-	switch ghEvent {
-	case "pull_request":
-		switch action {
-		case "opened":
-			return "pr.opened"
-		case "review_requested":
-			return "pr.review_requested"
-		case "synchronize", "edited", "reopened":
-			return "pr.updated"
-		case "closed":
-			if nestedBool(obj, "pull_request", "merged") {
-				return "pr.merged"
-			}
-			return "pr.closed"
-		default:
-			if action != "" {
-				return "pr." + action
-			}
-			return "pr"
-		}
-	case "issues":
-		if action == "opened" {
-			return "issue.opened"
-		}
-		if action != "" {
-			return "issue." + action
-		}
-		return "issues"
-	case "issue_comment":
-		if action == "created" {
-			return "issue_comment.created"
-		}
-		if action != "" {
-			return "issue_comment." + action
-		}
-		return "issue_comment"
-	case "check_run":
-		conclusion := strings.ToLower(strings.TrimSpace(nestedString(obj, "check_run", "conclusion")))
-		switch conclusion {
-		case "failure", "timed_out", "action_required":
-			return "check_run.failed"
-		}
-		if action != "" {
-			return "check_run." + action
-		}
-		return "check_run"
-	default:
-		if action != "" {
-			return ghEvent + "." + action
-		}
-		return ghEvent
-	}
-}
-
-func buildGitHubWebhookSummary(ghEvent, eventType, actor string, obj map[string]any) string {
-	switch ghEvent {
-	case "pull_request":
-		num := nestedString(obj, "pull_request", "number")
-		if num != "" && actor != "" {
-			return fmt.Sprintf("PR #%s (%s) by %s", num, eventType, actor)
-		}
-	case "issue_comment":
-		if body := strings.TrimSpace(nestedString(obj, "comment", "body")); body != "" {
-			return body
-		}
-		num := nestedString(obj, "issue", "number")
-		if num != "" && actor != "" {
-			return fmt.Sprintf("Comment on #%s by %s", num, actor)
-		}
-	case "issues":
-		num := nestedString(obj, "issue", "number")
-		if num != "" && actor != "" {
-			return fmt.Sprintf("Issue #%s (%s) by %s", num, eventType, actor)
-		}
-	case "check_run":
-		name := nestedString(obj, "check_run", "name")
-		status := nestedString(obj, "check_run", "status")
-		conclusion := nestedString(obj, "check_run", "conclusion")
-		if name != "" {
-			if conclusion != "" {
-				return fmt.Sprintf("Check %s: %s (%s)", name, conclusion, status)
-			}
-			return fmt.Sprintf("Check %s: %s", name, status)
-		}
-	case "push":
-		ref := mapString(obj, "ref")
-		if ref != "" && actor != "" {
-			return fmt.Sprintf("Push to %s by %s", ref, actor)
-		}
-	}
-	if actor != "" {
-		return fmt.Sprintf("%s by %s", eventType, actor)
-	}
-	return eventType
-}
-
-func mapString(m map[string]any, key string) string {
-	if m == nil {
-		return ""
-	}
-	v, ok := m[key]
-	if !ok || v == nil {
-		return ""
-	}
-	if s, ok := scalarToString(v); ok {
-		return s
-	}
-	return ""
-}
-
-func nestedString(root map[string]any, path ...string) string {
-	cur := any(root)
-	for _, p := range path {
-		m, ok := cur.(map[string]any)
-		if !ok || m == nil {
-			return ""
-		}
-		cur = m[p]
-	}
-	if cur == nil {
-		return ""
-	}
-	if s, ok := scalarToString(cur); ok {
-		return s
-	}
-	return ""
-}
-
-func nestedBool(root map[string]any, path ...string) bool {
-	cur := any(root)
-	for _, p := range path {
-		m, ok := cur.(map[string]any)
-		if !ok || m == nil {
-			return false
-		}
-		cur = m[p]
-	}
-	b, ok := cur.(bool)
-	return ok && b
-}
-
-func firstNonEmptyString(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
-func firstLine(s string) string {
-	s = strings.TrimSpace(s)
-	if idx := strings.IndexByte(s, '\n'); idx >= 0 {
-		s = s[:idx]
-	}
-	return strings.TrimSpace(strings.TrimSuffix(s, "\r"))
 }

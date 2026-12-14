@@ -1,6 +1,6 @@
 {
   "display_name": "Agent Wakeup",
-  "description": "Lets agents register persistent file and folder triggers that wake a target Antigravity session or open a new conversation via agentapi.",
+  "description": "Lets agents register persistent file, IPC/pipe, and loopback webhook event triggers that wake a target Antigravity session or open a new conversation via agentapi.",
   "command": "/path/to/waking-agents/bin/wake",
   "args": [
     "daemon"

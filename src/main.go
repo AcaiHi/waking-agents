@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -17,7 +18,6 @@ import (
 	"sort"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 )
 
@@ -63,8 +63,6 @@ func main() {
 		err = cmdWait(args)
 	case "emit":
 		err = cmdEmit(args)
-	case "connectors":
-		err = cmdConnectors(args)
 	case "daemon":
 		err = cmdDaemon(args)
 	case "install-sidecar":
@@ -97,10 +95,9 @@ func printUsage() {
 	fmt.Print(`wake - Event-driven session wakeup tool for Antigravity agents
 
 Usage:
-  wake add     [--source <name>] --path <dir|file> --prompt <text> [options]
+  wake add     [--source <name>] [--path <dir|file>] --prompt <text> [options]
   wake emit    --source <name> --type <event_type> [options]
-  wake connectors list   [--home <dir>] [--json]
-  wake connectors test   <name> [--rule <id>] [--on <t1,t2>] [--filter <k=v>] [--secret-env <VAR>] [--timeout 10s] [--home <dir>] [--json]
+  wake emit    --stdin [--source <default>] [--type <default>] [--json] [--home <dir>]
   wake list    [--all] [--json] [--home <dir>]
   wake remove  <rule-id> [--home <dir>]
   wake enable            <rule-id> [--home <dir>]
@@ -228,7 +225,7 @@ func formatFilterMap(m map[string]string) string {
 func cmdAdd(args []string) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory (default: ~/.gemini/antigravity/waking-agents)")
-	sourceStr := fs.String("source", "fs", "Event source (default: fs; e.g. github, gcs, discord, custom)")
+	sourceStr := fs.String("source", "fs", "Event source (default: fs; e.g. ci, gcs, custom)")
 	targetPath := fs.String("path", "", "Directory or file path to watch (required for source=fs)")
 	prompt := fs.String("prompt", "", "Message sent to the target session when triggered (required)")
 	name := fs.String("name", "", "Human-readable label for the rule")
@@ -248,7 +245,6 @@ func cmdAdd(args []string) error {
 	debounceStr := fs.String("debounce", "", "Quiet window before firing (default: 1s for fs, 0s for non-fs)")
 	cooldownStr := fs.String("cooldown", defaultCooldown, "Minimum interval between repeat triggers (e.g. 3s, 30s)")
 	dedupeWindowStr := fs.String("dedupe-window", defaultDedupeWindow, "Sliding dedupe_key window for non-fs events (e.g. 60s, 0s to disable)")
-	secretEnv := fs.String("secret-env", "", "Environment variable name holding connector secret (never stores plaintext secret)")
 	webhookEnabled := fs.Bool("webhook", false, "Enable inbound loopback webhook endpoint for this rule (non-fs only)")
 	webhookTokenEnv := fs.String("webhook-token-env", "", "Environment variable name holding inbound webhook Bearer token")
 	webhookHMACEnv := fs.String("webhook-hmac-env", "", "Environment variable name holding inbound webhook HMAC-SHA256 secret")
@@ -269,6 +265,13 @@ func cmdAdd(args []string) error {
 	source := strings.ToLower(strings.TrimSpace(*sourceStr))
 	if source == "" {
 		source = "fs"
+	}
+	if source != "fs" {
+		validatedSource, err := validateEventIdentifier("source", *sourceStr)
+		if err != nil {
+			return err
+		}
+		source = validatedSource
 	}
 
 	if strings.TrimSpace(*prompt) == "" {
@@ -343,15 +346,6 @@ func cmdAdd(args []string) error {
 	}
 	if _, err := parseDurationOrDefault(*dedupeWindowStr, 60*time.Second); err != nil {
 		return fmt.Errorf("invalid --dedupe-window: %w", err)
-	}
-
-	validatedSecretEnv := ""
-	if visited["secret-env"] || *secretEnv != "" {
-		var err error
-		validatedSecretEnv, err = validateEnvVarName(*secretEnv)
-		if err != nil {
-			return err
-		}
 	}
 
 	hasWebhookFlags := *webhookEnabled || visited["webhook-token-env"] || visited["webhook-hmac-env"] || visited["webhook-sig-header"]
@@ -441,7 +435,6 @@ func cmdAdd(args []string) error {
 		UpdatedAt:  now,
 		On:         onTypes,
 		Filter:     filters,
-		SecretEnv:  validatedSecretEnv,
 		Webhook:    webhookCfg,
 	}
 	if source != "fs" {
@@ -484,9 +477,6 @@ func cmdAdd(args []string) error {
 		fmt.Printf("  On:        %s\n", onDisp)
 		if len(rule.Filter) > 0 {
 			fmt.Printf("  Filter:    %s\n", formatFilterMap(rule.Filter))
-		}
-		if rule.SecretEnv != "" {
-			fmt.Printf("  SecretEnv: %s\n", rule.SecretEnv)
 		}
 		if rule.Webhook != nil && rule.Webhook.Enabled {
 			fmt.Printf("  Webhook:   enabled (/v1/webhooks/%s)\n", rule.ID)
@@ -594,9 +584,6 @@ func cmdList(args []string) error {
 			fmt.Println(line)
 			if len(r.Filter) > 0 {
 				fmt.Printf("  filter=%s\n", formatFilterMap(r.Filter))
-			}
-			if r.SecretEnv != "" {
-				fmt.Printf("  secret_env=%s\n", r.SecretEnv)
 			}
 			if r.Webhook != nil && r.Webhook.Enabled {
 				whLine := "  webhook=enabled"
@@ -825,6 +812,17 @@ func cmdStatus(args []string) error {
 	running := isHeartbeatAlive(hb)
 	sidecarEnabled := checkSidecarEnabledInConfig("agent-wakeup")
 
+	ipcAddr := ""
+	webhookAddr := ""
+	if running {
+		if b, readErr := os.ReadFile(store.DaemonAddrPath()); readErr == nil {
+			ipcAddr = strings.TrimSpace(string(b))
+		}
+		if b, readErr := os.ReadFile(store.WebhookAddrPath()); readErr == nil {
+			webhookAddr = strings.TrimSpace(string(b))
+		}
+	}
+
 	status := map[string]any{
 		"daemon_running":  running,
 		"sidecar_enabled": sidecarEnabled,
@@ -835,6 +833,12 @@ func cmdStatus(args []string) error {
 		"active_rules":    activeCount,
 		"heartbeat":       hb,
 	}
+	if ipcAddr != "" {
+		status["ipc_addr"] = ipcAddr
+	}
+	if webhookAddr != "" {
+		status["webhook_addr"] = webhookAddr
+	}
 	if *jsonOut {
 		return printJSON(status)
 	}
@@ -844,6 +848,12 @@ func cmdStatus(args []string) error {
 	if hb != nil {
 		fmt.Printf("Daemon PID:       %d (last seen %s, has_ls=%v)\n", hb.PID, hb.LastSeenAt, hb.HasLSAddress)
 		fmt.Printf("Watched dirs:     %d\n", hb.WatchedDirs)
+	}
+	if ipcAddr != "" {
+		fmt.Printf("IPC address:      %s\n", ipcAddr)
+	}
+	if webhookAddr != "" {
+		fmt.Printf("Webhook address:  %s\n", webhookAddr)
 	}
 	fmt.Printf("Rules:            %d active / %d total (%s)\n", activeCount, len(rf.Rules), store.RulesPath())
 	fmt.Printf("Events log:       %s\n", store.EventsLogPath())
@@ -980,11 +990,136 @@ func cmdEmit(args []string) error {
 	return cmdEmitWithInput(args, os.Stdin)
 }
 
+func loadDaemonIPCClient(homeDir string) (*http.Client, string, string, error) {
+	store, err := NewStore(homeDir)
+	if err != nil {
+		return nil, "", "", err
+	}
+	addrBytes, err := os.ReadFile(store.DaemonAddrPath())
+	if err != nil {
+		return nil, "", "", fmt.Errorf("daemon IPC address unavailable (%s): %w", store.DaemonAddrPath(), err)
+	}
+	tokenBytes, err := os.ReadFile(store.DaemonTokenPath())
+	if err != nil {
+		return nil, "", "", fmt.Errorf("daemon IPC token unavailable (%s): %w", store.DaemonTokenPath(), err)
+	}
+	addr := strings.TrimSpace(string(addrBytes))
+	token := strings.TrimSpace(string(tokenBytes))
+	if addr == "" || token == "" {
+		return nil, "", "", errors.New("daemon IPC address or token is empty; ensure wake daemon is running")
+	}
+	return &http.Client{Timeout: 45 * time.Second}, addr, token, nil
+}
+
+type emitTransportError struct {
+	addr string
+	err  error
+}
+
+func (e *emitTransportError) Error() string {
+	return fmt.Sprintf("emit to daemon (%s): %v", e.addr, e.err)
+}
+
+func (e *emitTransportError) Unwrap() error {
+	return e.err
+}
+
+type emitHTTPError struct {
+	statusCode int
+	message    string
+}
+
+func (e *emitHTTPError) Error() string {
+	return fmt.Sprintf("daemon rejected emit (%d): %s", e.statusCode, e.message)
+}
+
+func shouldRetryEmitWithReload(err error) bool {
+	if err == nil {
+		return false
+	}
+	var transErr *emitTransportError
+	if errors.As(err, &transErr) {
+		return true
+	}
+	var httpErr *emitHTTPError
+	if errors.As(err, &httpErr) && httpErr.statusCode == http.StatusUnauthorized {
+		return true
+	}
+	return false
+}
+
+func postEmitEnvelope(client *http.Client, addr, token string, env EventEnvelope) (IngestResponse, error) {
+	reqBody, err := json.Marshal(env)
+	if err != nil {
+		return IngestResponse{}, fmt.Errorf("encode event envelope: %w", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/v1/emit", bytes.NewReader(reqBody))
+	if err != nil {
+		return IngestResponse{}, fmt.Errorf("build emit request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return IngestResponse{}, &emitTransportError{addr: addr, err: err}
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return IngestResponse{}, fmt.Errorf("read daemon response: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		var errObj struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(respBytes, &errObj) == nil && errObj.Error != "" {
+			return IngestResponse{}, &emitHTTPError{statusCode: resp.StatusCode, message: errObj.Error}
+		}
+		return IngestResponse{}, &emitHTTPError{statusCode: resp.StatusCode, message: strings.TrimSpace(string(respBytes))}
+	}
+
+	var ingestResp IngestResponse
+	if err := json.Unmarshal(respBytes, &ingestResp); err != nil {
+		return IngestResponse{}, fmt.Errorf("decode daemon response: %w", err)
+	}
+	return ingestResp, nil
+}
+
+func printIngestSummaryTo(w io.Writer, ingestResp IngestResponse) {
+	fmt.Fprintf(w, "Event %s processed (matched_rules=%d)\n", ingestResp.EventID, ingestResp.MatchedRules)
+	for _, r := range ingestResp.Results {
+		line := fmt.Sprintf("  rule=%s status=%s", r.RuleID, r.Status)
+		if r.RetryAfter != "" {
+			line += " retry_after=" + r.RetryAfter
+		}
+		if r.Error != "" {
+			line += " error=" + r.Error
+		}
+		fmt.Fprintln(w, line)
+	}
+}
+
+func firstRuleDispatchError(ingestResp IngestResponse) error {
+	for _, r := range ingestResp.Results {
+		if r.Status == EventStatusError {
+			return fmt.Errorf("one or more matched rules failed during dispatch (rule=%s: %s)", r.RuleID, r.Error)
+		}
+	}
+	return nil
+}
+
 func cmdEmitWithInput(args []string, stdin io.Reader) error {
+	return cmdEmitWithIO(args, stdin, os.Stdout, os.Stderr)
+}
+
+func cmdEmitWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("emit", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory")
-	source := fs.String("source", "", "Event source name (required, e.g. github, gcs, custom)")
-	eventType := fs.String("type", "", "Event type (required, e.g. pr.opened, build.done)")
+	source := fs.String("source", "", "Event source name (required unless --stdin is set; serves as fallback in --stdin mode)")
+	eventType := fs.String("type", "", "Event type (required unless --stdin is set; serves as fallback in --stdin mode)")
 	actor := fs.String("actor", "", "Event actor or sender")
 	title := fs.String("title", "", "Short event title")
 	urlStr := fs.String("url", "", "Associated URL")
@@ -994,6 +1129,7 @@ func cmdEmitWithInput(args []string, stdin io.Reader) error {
 	timestamp := fs.String("timestamp", "", "RFC3339 event timestamp (defaults to current time)")
 	payloadStr := fs.String("payload", "", "JSON payload or plain text")
 	payloadFile := fs.String("payload-file", "", "Read payload from file path or '-' for stdin")
+	useStdin := fs.Bool("stdin", false, "Read NDJSON event envelopes from stdin (one JSON object per line)")
 	var metaSpecs stringSliceFlag
 	fs.Var(&metaSpecs, "meta", "Metadata key=value pairs (repeatable or comma-separated)")
 	jsonOut := fs.Bool("json", false, "Output server response as JSON")
@@ -1006,6 +1142,27 @@ func cmdEmitWithInput(args []string, stdin io.Reader) error {
 	fs.Visit(func(f *flag.Flag) {
 		visited[f.Name] = true
 	})
+
+	if *useStdin {
+		incompatible := []string{
+			"payload", "payload-file", "actor", "title", "url",
+			"summary", "dedupe-key", "id", "timestamp", "meta",
+		}
+		var badFlags []string
+		for _, name := range incompatible {
+			if visited[name] {
+				badFlags = append(badFlags, "--"+name)
+			}
+		}
+		if len(badFlags) > 0 {
+			return fmt.Errorf("--stdin cannot be combined with %s (supply per-event fields in NDJSON input instead)", strings.Join(badFlags, ", "))
+		}
+		client, addr, token, err := loadDaemonIPCClient(*homeDir)
+		if err != nil {
+			return err
+		}
+		return streamEmitNDJSON(stdin, stdout, stderr, *homeDir, client, addr, token, *source, *eventType, *jsonOut)
+	}
 
 	if strings.TrimSpace(*source) == "" {
 		return errors.New("--source is required")
@@ -1065,7 +1222,7 @@ func cmdEmitWithInput(args []string, stdin io.Reader) error {
 		ID:        strings.TrimSpace(*id),
 		Source:    *source,
 		EventType: *eventType,
-		DedupeKey: strings.TrimSpace(*dedupeKey),
+		DedupeKey: *dedupeKey,
 		Timestamp: strings.TrimSpace(*timestamp),
 		Actor:     strings.TrimSpace(*actor),
 		Title:     strings.TrimSpace(*title),
@@ -1078,369 +1235,90 @@ func cmdEmitWithInput(args []string, stdin io.Reader) error {
 		return err
 	}
 
-	store, err := NewStore(*homeDir)
+	client, addr, token, err := loadDaemonIPCClient(*homeDir)
 	if err != nil {
 		return err
 	}
-	addrBytes, err := os.ReadFile(store.DaemonAddrPath())
+	ingestResp, err := postEmitEnvelope(client, addr, token, env)
 	if err != nil {
-		return fmt.Errorf("daemon IPC address unavailable (%s): %w", store.DaemonAddrPath(), err)
-	}
-	tokenBytes, err := os.ReadFile(store.DaemonTokenPath())
-	if err != nil {
-		return fmt.Errorf("daemon IPC token unavailable (%s): %w", store.DaemonTokenPath(), err)
-	}
-	addr := strings.TrimSpace(string(addrBytes))
-	token := strings.TrimSpace(string(tokenBytes))
-	if addr == "" || token == "" {
-		return errors.New("daemon IPC address or token is empty; ensure wake daemon is running")
-	}
-
-	reqBody, err := json.Marshal(env)
-	if err != nil {
-		return fmt.Errorf("encode event envelope: %w", err)
-	}
-
-	client := &http.Client{Timeout: 45 * time.Second}
-	req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/v1/emit", bytes.NewReader(reqBody))
-	if err != nil {
-		return fmt.Errorf("build emit request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("emit to daemon (%s): %w", addr, err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return fmt.Errorf("read daemon response: %w", err)
-	}
-	if resp.StatusCode >= 400 {
-		var errObj struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(respBytes, &errObj) == nil && errObj.Error != "" {
-			return fmt.Errorf("daemon rejected emit (%d): %s", resp.StatusCode, errObj.Error)
-		}
-		return fmt.Errorf("daemon rejected emit (%d): %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
-	}
-
-	var ingestResp IngestResponse
-	if err := json.Unmarshal(respBytes, &ingestResp); err != nil {
-		return fmt.Errorf("decode daemon response: %w", err)
+		return err
 	}
 
 	if *jsonOut {
-		if err := printJSON(ingestResp); err != nil {
+		if err := printJSONTo(stdout, ingestResp); err != nil {
 			return err
 		}
 	} else {
-		fmt.Printf("Event %s processed (matched_rules=%d)\n", ingestResp.EventID, ingestResp.MatchedRules)
-		for _, r := range ingestResp.Results {
-			line := fmt.Sprintf("  rule=%s status=%s", r.RuleID, r.Status)
-			if r.RetryAfter != "" {
-				line += " retry_after=" + r.RetryAfter
-			}
-			if r.Error != "" {
-				line += " error=" + r.Error
-			}
-			fmt.Println(line)
-		}
+		printIngestSummaryTo(stdout, ingestResp)
 	}
 
-	for _, r := range ingestResp.Results {
-		if r.Status == EventStatusError {
-			return fmt.Errorf("one or more matched rules failed during dispatch (rule=%s: %s)", r.RuleID, r.Error)
-		}
-	}
-	return nil
+	return firstRuleDispatchError(ingestResp)
 }
 
-// ConnectorListItem represents one entry returned by `wake connectors list --json`.
-type ConnectorListItem struct {
-	Name        string   `json:"name"`
-	Origin      string   `json:"origin"`
-	Path        string   `json:"path"`
-	Args        []string `json:"args,omitempty"`
-	ActiveRules int      `json:"active_rules"`
-	Status      string   `json:"status"`
-}
+func streamEmitNDJSON(stdin io.Reader, stdout, stderr io.Writer, homeDir string, client *http.Client, addr, token, defaultSource, defaultType string, jsonOut bool) error {
+	scanner := bufio.NewScanner(stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2<<20)
 
-func printConnectorsUsage() {
-	fmt.Print(`Usage:
-  wake connectors list [--home <dir>] [--json]
-  wake connectors test <name> [--rule <id>] [--on <t1,t2>] [--filter <k=v>] [--secret-env <VAR>] [--timeout 10s] [--home <dir>] [--json]
-`)
-}
-
-func cmdConnectors(args []string) error {
-	if len(args) == 0 {
-		printConnectorsUsage()
-		return errors.New("usage: wake connectors <list|test> [options]")
-	}
-	sub := strings.ToLower(strings.TrimSpace(args[0]))
-	rest := args[1:]
-	switch sub {
-	case "list", "ls":
-		return cmdConnectorsList(rest)
-	case "test":
-		return cmdConnectorsTest(rest)
-	case "help", "-h", "--help":
-		printConnectorsUsage()
-		return nil
-	default:
-		printConnectorsUsage()
-		return fmt.Errorf("unknown connectors subcommand %q (expected list or test)", sub)
-	}
-}
-
-func summarizeConnectorStatus(activeRules int, live []ConnectorProcessStatus, daemonUp bool) string {
-	if !daemonUp {
-		return "stopped"
-	}
-	if len(live) == 0 {
-		if activeRules > 0 {
-			return "inactive"
-		}
-		return "available"
-	}
-	seen := map[string]bool{}
-	var states []string
-	for _, st := range live {
-		if st.State == "" || seen[st.State] {
+	lineNo := 0
+	errCount := 0
+	for scanner.Scan() {
+		lineNo++
+		trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(scanner.Text()), "\uFEFF"))
+		if trimmed == "" {
 			continue
 		}
-		seen[st.State] = true
-		states = append(states, st.State)
-	}
-	if len(states) == 0 {
-		return "available"
-	}
-	sort.Strings(states)
-	return strings.Join(states, ",")
-}
+		var env EventEnvelope
+		if err := json.Unmarshal([]byte(trimmed), &env); err != nil {
+			fmt.Fprintf(stderr, "emit line %d: invalid JSON: %v\n", lineNo, err)
+			errCount++
+			continue
+		}
+		if strings.TrimSpace(env.Source) == "" {
+			env.Source = strings.TrimSpace(defaultSource)
+		}
+		if strings.TrimSpace(env.EventType) == "" {
+			env.EventType = strings.TrimSpace(defaultType)
+		}
+		if err := env.Normalize(); err != nil {
+			fmt.Fprintf(stderr, "emit line %d: %v\n", lineNo, err)
+			errCount++
+			continue
+		}
 
-func buildConnectorsList(store *Store) ([]ConnectorListItem, error) {
-	discovered, err := DiscoverConnectors(store.HomeDir)
-	if err != nil {
-		return nil, err
-	}
-	rf, err := store.LoadRules()
-	if err != nil {
-		return nil, err
-	}
-
-	activeCounts := map[string]int{}
-	for _, r := range rf.Rules {
-		if r.Enabled {
-			src := r.EffectiveSource()
-			if src != "fs" {
-				activeCounts[src]++
+		ingestResp, err := postEmitEnvelope(client, addr, token, env)
+		if err != nil && shouldRetryEmitWithReload(err) {
+			if newClient, newAddr, newToken, reloadErr := loadDaemonIPCClient(homeDir); reloadErr == nil {
+				client, addr, token = newClient, newAddr, newToken
+				ingestResp, err = postEmitEnvelope(client, addr, token, env)
 			}
 		}
-	}
-
-	liveStatuses, daemonUp := queryDaemonConnectors(store)
-	liveBySource := map[string][]ConnectorProcessStatus{}
-	for _, st := range liveStatuses {
-		liveBySource[st.Source] = append(liveBySource[st.Source], st)
-	}
-
-	items := make([]ConnectorListItem, 0, len(discovered))
-	for _, d := range discovered {
-		active := activeCounts[d.Name]
-		items = append(items, ConnectorListItem{
-			Name:        d.Name,
-			Origin:      d.Origin,
-			Path:        d.Path,
-			Args:        d.Args,
-			ActiveRules: active,
-			Status:      summarizeConnectorStatus(active, liveBySource[d.Name], daemonUp),
-		})
-	}
-	return items, nil
-}
-
-func cmdConnectorsList(args []string) error {
-	fs := flag.NewFlagSet("connectors list", flag.ContinueOnError)
-	homeDir := fs.String("home", "", "Override wake state directory")
-	jsonOut := fs.Bool("json", false, "Output discovered connectors as JSON")
-	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
-		return err
-	}
-
-	store, err := NewStore(*homeDir)
-	if err != nil {
-		return err
-	}
-	items, err := buildConnectorsList(store)
-	if err != nil {
-		return err
-	}
-
-	if *jsonOut {
-		return printJSON(items)
-	}
-	if len(items) == 0 {
-		fmt.Println("No connectors found in connectors.json, connectors/, or PATH.")
-		return nil
-	}
-
-	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "NAME\tORIGIN\tACTIVE_RULES\tSTATUS\tPATH")
-	for _, item := range items {
-		cmdDisp := item.Path
-		if len(item.Args) > 0 {
-			cmdDisp += " " + strings.Join(item.Args, " ")
+		if err != nil {
+			fmt.Fprintf(stderr, "emit line %d: %v\n", lineNo, err)
+			errCount++
+			continue
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n",
-			item.Name, item.Origin, item.ActiveRules, item.Status, cmdDisp)
-	}
-	return tw.Flush()
-}
-
-func cmdConnectorsTest(args []string) error {
-	fs := flag.NewFlagSet("connectors test", flag.ContinueOnError)
-	homeDir := fs.String("home", "", "Override wake state directory")
-	ruleID := fs.String("rule", "", "Load settings from an existing rule ID")
-	onCSV := fs.String("on", "", "Comma-separated event types (e.g. pr.opened,pr.*)")
-	var filterSpecs stringSliceFlag
-	fs.Var(&filterSpecs, "filter", "Key=value filter (repeatable or comma-separated)")
-	secretEnv := fs.String("secret-env", "", "Environment variable name holding connector secret")
-	timeoutStr := fs.String("timeout", "10s", "Collection timeout before graceful stop (e.g. 5s, 10s)")
-	jsonOut := fs.Bool("json", false, "Output test result as JSON")
-
-	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("usage: wake connectors test <name> [--rule <id>] [--on <t1,t2>] [--filter <k=v>] [--secret-env <VAR>] [--timeout 10s] [--home <dir>] [--json]")
-	}
-
-	source, err := validateConnectorSourceName(fs.Arg(0))
-	if err != nil {
-		return err
-	}
-	if source == "fs" {
-		return errors.New("connector name cannot be \"fs\"")
-	}
-
-	timeout, err := parseDurationOrDefault(*timeoutStr, 10*time.Second)
-	if err != nil {
-		return fmt.Errorf("invalid --timeout: %w", err)
-	}
-	if timeout <= 0 {
-		return errors.New("--timeout must be greater than 0")
-	}
-
-	visited := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) {
-		visited[f.Name] = true
-	})
-
-	store, err := NewStore(*homeDir)
-	if err != nil {
-		return err
-	}
-
-	testRule := Rule{
-		ID:     "test-" + source,
-		Source: source,
-	}
-	if strings.TrimSpace(*ruleID) != "" {
-		rf, loadErr := store.LoadRules()
-		if loadErr != nil {
-			return loadErr
-		}
-		targetID := strings.TrimSpace(*ruleID)
-		found := false
-		for _, r := range rf.Rules {
-			if r.ID == targetID {
-				if r.EffectiveSource() != source {
-					return fmt.Errorf("rule %q has source %q, expected %q", r.ID, r.EffectiveSource(), source)
-				}
-				testRule = r
-				found = true
-				break
+		if jsonOut {
+			if err := json.NewEncoder(stdout).Encode(ingestResp); err != nil {
+				fmt.Fprintf(stderr, "emit line %d: write json output: %v\n", lineNo, err)
+				errCount++
+				continue
 			}
-		}
-		if !found {
-			return fmt.Errorf("rule %q not found", targetID)
-		}
-	}
-
-	if visited["on"] {
-		testRule.On = normalizeOnTypes(parseCSV(*onCSV))
-	}
-	if len(filterSpecs) > 0 {
-		parsedFilters, filterErr := parseFilterSpecs(filterSpecs)
-		if filterErr != nil {
-			return filterErr
-		}
-		if testRule.Filter == nil {
-			testRule.Filter = parsedFilters
 		} else {
-			merged := make(map[string]string, len(testRule.Filter)+len(parsedFilters))
-			for k, v := range testRule.Filter {
-				merged[k] = v
-			}
-			for k, v := range parsedFilters {
-				merged[k] = v
-			}
-			testRule.Filter = merged
+			printIngestSummaryTo(stdout, ingestResp)
 		}
-	}
-	if visited["secret-env"] {
-		if strings.TrimSpace(*secretEnv) == "" {
-			testRule.SecretEnv = ""
-		} else {
-			validated, envErr := validateEnvVarName(*secretEnv)
-			if envErr != nil {
-				return envErr
-			}
-			testRule.SecretEnv = validated
+		if dispatchErr := firstRuleDispatchError(ingestResp); dispatchErr != nil {
+			fmt.Fprintf(stderr, "emit line %d: %v\n", lineNo, dispatchErr)
+			errCount++
 		}
 	}
 
-	secret := ""
-	if testRule.SecretEnv != "" {
-		if _, envErr := validateEnvVarName(testRule.SecretEnv); envErr != nil {
-			return errors.New("invalid secret_env configuration")
-		}
-		secret = os.Getenv(testRule.SecretEnv)
-		if strings.TrimSpace(secret) == "" {
-			return fmt.Errorf("missing or empty env var %s", testRule.SecretEnv)
-		}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read stdin NDJSON: %w", err)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	res, runErr := RunConnectorTest(ctx, store.HomeDir, testRule, secret, timeout)
-	if *jsonOut {
-		if printErr := printJSON(res); printErr != nil {
-			return printErr
-		}
-		return runErr
+	if errCount > 0 {
+		return fmt.Errorf("stdin stream completed with %d failed event(s)", errCount)
 	}
-
-	fmt.Printf("Connector: %s (%s: %s)\n", res.Connector, res.Origin, res.Path)
-	fmt.Printf("Rule ID:   %s | Timeout: %s | Events: %d\n", res.RuleID, res.Timeout, len(res.Events))
-	for _, w := range res.Warnings {
-		fmt.Printf("  warn: %s\n", w)
-	}
-	for _, line := range res.Stderr {
-		fmt.Printf("  stderr: %s\n", line)
-	}
-	for i, ev := range res.Events {
-		fmt.Printf("  [%d] id=%s type=%s actor=%s title=%q dedupe=%s\n",
-			i+1, ev.ID, ev.EventType, nonEmpty(ev.Actor, "-"), ev.Title, nonEmpty(ev.DedupeKey, "-"))
-	}
-	return runErr
+	return nil
 }
 
 func cmdDaemon(args []string) error {
@@ -1515,7 +1393,11 @@ func checkSidecarEnabledInConfig(sidecarID string) bool {
 }
 
 func printJSON(v any) error {
-	enc := json.NewEncoder(os.Stdout)
+	return printJSONTo(os.Stdout, v)
+}
+
+func printJSONTo(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
 }

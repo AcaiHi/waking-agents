@@ -1,19 +1,19 @@
-title: waking-agents v2.0.0 事件匯流排與 Connector 架構
+title: waking-agents 純 Unix 事件喚醒路由器架構
 lang: zh
 theme: clean
 legend: true
 phases:
   - id: phase_register
     title: 階段一：規則註冊與憑證隔離
-    subtitle: 透過 wake add 設定多源觸發規則，或以 wake wait 單次等待
+    subtitle: 透過 wake add 設定觸發規則，或以 wake wait 單次等待
     color: slate
     nodes:
       - type: start
         id: start
       - type: step
         id: parse_rule
-        label: 解析規則條件與憑證變數
-        sub: "指定 source、--on、--filter 與 --secret-env"
+        label: 解析規則條件與 Webhook 變數
+        sub: "設定 source、--on、--filter 與 env 變數名稱"
       - type: choice
         id: choose_route
         label: 選擇常駐匯流排或單次等待？
@@ -24,7 +24,7 @@ phases:
               - type: step
                 id: persist_rule
                 label: 寫入持久化規則檔案
-                sub: "rules.lock 鎖保護寫入 rules.json，500ms 熱重載"
+                sub: "rules.lock 保護寫入 rules.json，500ms 熱重載"
                 color: teal
           - guard: "[逃生口：wake wait]"
             nodes:
@@ -37,16 +37,16 @@ phases:
                 id: wait_end
 
   - id: phase_ingest
-    title: 階段二：多源事件接入與路由隔離
-    subtitle: 四種來源並行接入，區分單規則隔離投遞與本機廣播
+    title: 階段二：三種平台無關事件入口
+    subtitle: 本機檔案、Unix Pipe 推流與 Loopback Webhook 統一匯入
     color: teal
     nodes:
       - type: fork
         id: ingest_sources
-        label: 並行監聽已啟用之事件來源
+        label: 並行接收本機與外部推入事件
         note:
           side: right
-          text: "支援 github / gcs / discord / Python\n異常 1s..60s 退避、stdin 3s 優雅退出"
+          text: "外部平台由各自腳本處理認證\nwake 僅負責本機事件路由"
         branches:
           - label: fsnotify
             nodes:
@@ -60,41 +60,29 @@ phases:
                 label: 過濾暫存雜訊與合批
                 sub: "忽略 *.tmp/~*/.git；防抖冷卻保留事件"
                 color: slate
-          - label: Stdio NDJSON
+          - label: wake emit IPC
             nodes:
               - type: step
-                id: spawn_connector
-                label: 啟動外部 Connector 子程序
-                sub: "依 connectors.json > 目錄 > PATH"
-                color: teal
+                id: verify_ipc
+                label: 讀取單筆或 stdin NDJSON 推流
+                sub: "wake emit / --stdin 透過 0600 daemon.token 傳送"
+                color: slate
               - type: step
-                id: ingest_stdio
-                label: 讀取 NDJSON 並隔離投遞
-                sub: "經 IngestRule 單規則送入（2 MiB 行上限）"
+                id: ingest_broadcast
+                label: 執行 Ingest 廣播匹配規則
+                sub: "由 EventBus.Ingest 匹配所有非 fs 規則"
                 color: blue
           - label: Webhook Gateway
             nodes:
               - type: step
                 id: verify_webhook
-                label: 驗證本機 Webhook 請求
+                label: 驗證 Loopback Webhook 請求
                 sub: "POST /v1/webhooks/{id}：Bearer ＋ HMAC-SHA256"
                 color: amber
               - type: step
                 id: ingest_webhook
-                label: 正規化並隔離投遞規則
-                sub: "映射 GitHub 後送 IngestRule（拒收 daemon.token）"
-                color: blue
-          - label: wake emit IPC
-            nodes:
-              - type: step
-                id: verify_ipc
-                label: 驗證本機 IPC Token 推流
-                sub: "僅綁 127.0.0.1，以 0600 daemon.token 驗簽"
-                color: slate
-              - type: step
-                id: ingest_broadcast
-                label: 執行 Ingest 廣播匹配規則
-                sub: "由 EventBus.Ingest 匹配同 source 規則"
+                label: 映射 X-Event-Type 並隔離投遞
+                sub: "送入 IngestRule（拒收 daemon.token）"
                 color: blue
 
   - id: phase_bus
@@ -104,7 +92,7 @@ phases:
     nodes:
       - type: step
         id: match_event
-        label: 比對事件型別與鍵值條件
+        label: 比對事件型別與通用鍵值條件
         sub: "檢查 --on（含 *）與 --filter（AND 巢狀鍵值）"
         color: blue
       - type: step
@@ -120,7 +108,7 @@ phases:
 
   - id: phase_dispatch
     title: 階段四：跨會話派送與生命週期治理
-    subtitle: 安全解包執行喚醒，維持受控稽核日誌與憑證隔離
+    subtitle: 安全解包執行喚醒，維持雙鎖稽核日誌與零明文憑證
     color: charcoal
     nodes:
       - type: choice
@@ -149,6 +137,6 @@ phases:
         color: charcoal
         note:
           side: right
-          text: "--secret-env 僅駐留記憶體\nrules.json 與日誌零明文憑證"
+          text: "Webhook 僅存 env 變數名稱\nrules.json 與日誌零明文憑證"
       - type: end
         id: end

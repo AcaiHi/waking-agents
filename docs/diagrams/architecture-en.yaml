@@ -1,19 +1,19 @@
-title: waking-agents v2.0.0 Event Bus & Connector Architecture
+title: waking-agents Pure Unix Event Wakeup Router Architecture
 lang: en
 theme: clean
 legend: true
 phases:
   - id: phase_register
     title: "Phase 1: Rule Registration & Secret Isolation"
-    subtitle: Register multi-source rules via wake add, or block once via wake wait
+    subtitle: Register rules via wake add, or block once via wake wait
     color: slate
     nodes:
       - type: start
         id: start
       - type: step
         id: parse_rule
-        label: Parse Rule and Secret Env Vars
-        sub: "Set source, --on, --filter, --secret-env"
+        label: Parse Rule and Webhook Env Vars
+        sub: "Set source, --on, --filter, env var names"
       - type: choice
         id: choose_route
         label: Persistent Bus or one-shot wait?
@@ -37,16 +37,16 @@ phases:
                 id: wait_end
 
   - id: phase_ingest
-    title: "Phase 2: Multi-Source Ingestion & Route Isolation"
-    subtitle: Four ingestion channels feed the bus with per-rule vs broadcast isolation
+    title: "Phase 2: Three Platform-Agnostic Ingestion Paths"
+    subtitle: Local files, Unix pipe push, and loopback webhooks feed the unified bus
     color: teal
     nodes:
       - type: fork
         id: ingest_sources
-        label: Run Enabled Event Sources in Parallel
+        label: Receive Local and Pushed Events in Parallel
         note:
           side: right
-          text: "github / gcs / discord / Python\n1s..60s backoff; stdin 3s graceful stop"
+          text: "External auth stays in caller scripts\nwake stays a pure local router"
         branches:
           - label: fsnotify
             nodes:
@@ -60,17 +60,17 @@ phases:
                 label: Filter Temp Noise and Coalesce
                 sub: "Ignore *.tmp/~*/.git; batch bursts"
                 color: slate
-          - label: Stdio NDJSON
+          - label: wake emit IPC
             nodes:
               - type: step
-                id: spawn_connector
-                label: Spawn Connector Subprocess
-                sub: "connectors.json > dir > PATH"
-                color: teal
+                id: verify_ipc
+                label: Read Single or Stdin NDJSON Stream
+                sub: "wake emit / --stdin via 0600 daemon.token"
+                color: slate
               - type: step
-                id: ingest_stdio
-                label: Read NDJSON and Isolate Route
-                sub: "Route via IngestRule (2 MiB cap)"
+                id: ingest_broadcast
+                label: Broadcast to Matching Rules
+                sub: "EventBus.Ingest across non-fs rules"
                 color: blue
           - label: Webhook Gateway
             nodes:
@@ -81,20 +81,8 @@ phases:
                 color: amber
               - type: step
                 id: ingest_webhook
-                label: Normalize and Isolate Route
-                sub: "Map GitHub; IngestRule (no daemon.token)"
-                color: blue
-          - label: wake emit IPC
-            nodes:
-              - type: step
-                id: verify_ipc
-                label: Verify Loopback IPC Push
-                sub: "127.0.0.1 + 0600 daemon.token"
-                color: slate
-              - type: step
-                id: ingest_broadcast
-                label: Broadcast to Matching Rules
-                sub: "EventBus.Ingest across non-fs rules"
+                label: Normalize X-Event-Type and Isolate
+                sub: "Route via IngestRule (no daemon.token)"
                 color: blue
 
   - id: phase_bus
@@ -104,7 +92,7 @@ phases:
     nodes:
       - type: step
         id: match_event
-        label: Match Event Type and Filters
+        label: Match Event Type and Generic Filters
         sub: "--on (* wildcard) and --filter AND"
         color: blue
       - type: step
@@ -149,6 +137,6 @@ phases:
         color: charcoal
         note:
           side: right
-          text: "--secret-env memory-only isolation\nZero plaintext secrets on disk"
+          text: "Webhook stores env var names only\nZero plaintext secrets on disk"
       - type: end
         id: end

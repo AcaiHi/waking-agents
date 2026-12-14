@@ -24,7 +24,7 @@ const (
 	retainEventLogLines  = 1000    // keep the latest 1,000 records on rotation
 )
 
-// WebhookConfig defines optional per-rule inbound webhook authentication settings (used in PR 3).
+// WebhookConfig defines optional per-rule inbound webhook authentication settings.
 type WebhookConfig struct {
 	Enabled         bool   `json:"enabled"`
 	TokenEnv        string `json:"token_env,omitempty"`
@@ -60,13 +60,11 @@ type Rule struct {
 	LastError       string   `json:"last_error,omitempty"`
 
 	// --- v2 fields (all omitempty) ---
-	Source          string            `json:"source,omitempty"`
-	On              []string          `json:"on,omitempty"`
-	Filter          map[string]string `json:"filter,omitempty"`
-	DedupeWindow    string            `json:"dedupe_window,omitempty"`
-	SecretEnv       string            `json:"secret_env,omitempty"`
-	Webhook         *WebhookConfig    `json:"webhook,omitempty"`
-	ConnectorConfig map[string]any    `json:"connector_config,omitempty"`
+	Source       string            `json:"source,omitempty"`
+	On           []string          `json:"on,omitempty"`
+	Filter       map[string]string `json:"filter,omitempty"`
+	DedupeWindow string            `json:"dedupe_window,omitempty"`
+	Webhook      *WebhookConfig    `json:"webhook,omitempty"`
 }
 
 // EffectiveSource returns the normalized lowercase event source for the rule, defaulting to "fs".
@@ -155,6 +153,7 @@ func (s *Store) EventsLogPath() string   { return filepath.Join(s.HomeDir, "even
 func (s *Store) HeartbeatPath() string   { return filepath.Join(s.HomeDir, "daemon.json") }
 func (s *Store) DaemonTokenPath() string { return filepath.Join(s.HomeDir, "daemon.token") }
 func (s *Store) DaemonAddrPath() string  { return filepath.Join(s.HomeDir, "daemon.addr") }
+func (s *Store) WebhookAddrPath() string { return filepath.Join(s.HomeDir, "webhook.addr") }
 
 // withLock acquires the rules.lock cooperative lock file with stale-lock recovery.
 func (s *Store) withLock(fn func() error) error {

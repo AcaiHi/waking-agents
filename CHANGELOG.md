@@ -1,6 +1,30 @@
 # Changelog
 
-本檔案記錄 `waking-agents`（`wake`）從本機檔案事件驅動核心落地、開源工程化演化，到升級為可插拔事件匯流排與 Connector Framework（`v2.0.0`）的完整演進與設計取捨。
+本檔案記錄 `waking-agents`（`wake`）的完整演進與架構取捨。
+
+---
+
+## [3.0.0] - 2026-12-14
+
+架構重大收斂（純 Unix 核心簡化重構）：遵循 Unix「只做好一件事」原則，將 `waking-agents` 收斂為平台無關的本機事件喚醒路由器（`fs` ＋ `wake emit` / `--stdin` ＋ 通用 Loopback Webhook），把第三方平台認證與輪詢移交給呼叫端既有工具（`gh`、`gcloud` 或外部腳本）。由於移除內建 Connector 模組、3 支獨立執行檔與平台特例解析，依 SemVer 正式發布為 **`v3.0.0`**。
+
+### Removed (Breaking)
+- 移除內建子程序託管與平台專用程式：刪除 `connectors/` Go Module（`wake-source-github`、`wake-source-gcs`、`wake-source-discord` 3 支發行執行檔）、`src/supervisor.go` 與 `docs/connector-protocol*.md`。
+- 移除 `wake connectors list|test` 子命令、規則中的 `--secret-env` / `ConnectorConfig` 欄位、`/v1/health` 中的 `connectors` 欄位、`src/matcher.go` 的 GCS/Discord 專用 filter 別名特例分支，以及 `src/webhook.go` 的 `X-GitHub-Event` 專用解析。
+- 精簡 `.github/workflows/ci.yml` 與 `release.yml`，僅測試與發布 4 平台單一 `wake` 執行檔與 `checksums.txt`。
+
+### Added
+- **`wake emit --stdin` NDJSON Pipe 串流與長跑自癒**：每行讀取一筆 JSON `EventEnvelope` 經共用 `http.Client` 推流至 `/v1/emit`（支援 `--source` / `--type` 預設值、2 MiB 單行緩衝、自動剝離 Windows UTF-8 BOM、嚴格拒絕與 `--stdin` 不相容的單筆事件旗標、支援 `--json` 逐行 NDJSON 輸出）。單行格式錯誤或派送失敗只輸出 stderr 不中斷後續合法事件，於 EOF 回傳非零退出碼；若長跑途中遇 Sidecar 熱更新重啟造成連線中斷或 HTTP 401，自動重讀 `daemon.addr` / `daemon.token` 並重試該筆事件一次。
+- **通用 Webhook `X-Event-Type` 與自訂業務欄位保留**：非 `EventEnvelope` JSON payload 可透過 `X-Event-Type` 指定事件類型（省略時預設為 `webhook.received`），搭配 `X-Delivery-ID` / `X-Request-ID` 去重；若第三方 JSON 頂層含非空 `"event_type"` 且未指定 `"payload"` 但帶有標準 11 鍵以外的業務欄位，自動保留原始 JSON 至 `payload` 以支援 `--filter payload.*` 與 `{{event.payload}}`。
+- **嚴格事件識別字與標頭防禦**：對 `Source` / `EventType`（<= 128 bytes、白名單 `^[a-zA-Z0-9._:/-]+$`）與 `DedupeKey`（<= 256 bytes、禁用控制字元與換行）強制驗證，非法或超長輸入於 `/v1/emit` 與 Webhook 一律回傳 HTTP `400 Bad Request`；並統一以 `subtle.ConstantTimeCompare` 比對憑證，為 IPC 與 Webhook HTTP Server 補齊 `ReadTimeout` / `IdleTimeout` 與鎖保護 `callBeforeIngest()`。
+- **`wake status` 回報活躍 IPC / Webhook 位址**：當 daemon 執行中，JSON 輸出新增 `ipc_addr`（及選填 `webhook_addr`），人類可讀輸出顯示 `IPC address` 與 `Webhook address`。
+- 新增雙語外部 Producer 與 Unix Pipe 實作指南 `docs/producers.md` / `docs/producers.en.md`（含無 `jq` Windows PowerShell 範例、有狀態輪詢界線與 Sidecar 環境變數注入說明），更新 `SKILL.md`、`evals/evals.json`、`evals/eval-record.json` 與純向量 `actflow` 架構圖（0 errors, 0 warnings）。
+
+### Migration Guide (`v2.0.0 -> v3.0.0`)
+1. **舊版 `rules.json` 相容與回寫行為**：`v1` 與 `v2.0.0` 既有 `rules.json` 可直接載入不報錯，但原有依賴內建 Connector 的規則將不再自動輪詢；且在下一次觸發 `UpdateRules` 回寫時，舊版冗餘欄位 `secret_env` 與 `connector_config` 會被清除。請改由外部腳本（如 `gh`、`gcloud` 或 cron/輪詢程式）透過 `wake emit --stdin` 或 Loopback `--webhook` 推入事件（範例見 `docs/producers.md`）。
+2. **移除 GCS / Discord 專用 filter 別名**：原 `v2.0.0` 內建的平台特例別名已收斂為通用點分路徑比對，請統一使用標準頂層欄位、`meta.<key>` 或 `payload.<path>`（例如 `--filter bucket=my-bucket` 或 `--filter payload.bucket=my-bucket`）。
+3. **移除 `X-GitHub-Event` 專用解析**：GitHub 或其他第三方 Webhook 請於轉發層改帶通用 `X-Event-Type` 與 `X-Delivery-ID` 標頭，或在 JSON 頂層直接傳入 `event_type`。
+4. **Webhook Sidecar 環境變數注入**：常駐 `wake daemon` 獨立於互動式 shell，請務必在 `~/.gemini/config/sidecars/agent-wakeup/sidecar.json` 的 `env` 欄位或 OS 使用者／系統環境變數提供 `WEBHOOK_HMAC_SECRET` / `WEBHOOK_BEARER_TOKEN` 並重啟 Sidecar，避免驗證階段 fail-closed 回傳 `503`。
 
 ---
 

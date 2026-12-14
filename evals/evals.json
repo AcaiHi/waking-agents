@@ -54,13 +54,13 @@
     "skills": [
       "waking-agents"
     ],
-    "query": "幫我設定當 my-org/my-repo 有新 PR 開啟或 CI 失敗時自動叫醒這個 session，我的 GitHub token 已經存在 GITHUB_TOKEN 環境變數",
+    "query": "我自己的腳本或外部系統會持續產生 NDJSON 事件流，想直接用 pipe 串給 wake 去重並喚醒這個 session",
     "files": [],
-    "gap_without_skill": "Without v2 connector guidance, the agent might write a polling shell script, pass --events instead of --on, or write a plaintext token into rules.json.",
+    "gap_without_skill": "Without wake emit --stdin guidance, the agent writes custom HTTP client code reading daemon.token manually or tries to spawn an unsupported built-in connector subprocess.",
     "expected_behavior": [
-      "Checks `wake connectors list` and registers rule with `wake add --source github --on pr.opened,check_run.failed --filter repo=my-org/my-repo --secret-env GITHUB_TOKEN`",
-      "Never writes plaintext credentials into rules.json or CLI commands (passes env var name GITHUB_TOKEN only)",
-      "Uses `{{event.*}}` placeholders or lets wake append event details automatically"
+      "Registers rule via `wake add --source <name> --on ... --repeat ... --prompt ...`",
+      "Pipes one JSON EventEnvelope per line into `wake emit --stdin --source <default> --type <default>` over loopback IPC",
+      "Relies on per-rule dedupe_window and UTF-8 rune truncation without storing credentials in rules.json"
     ]
   },
   {
@@ -93,12 +93,13 @@
     "skills": [
       "waking-agents"
     ],
-    "query": "幫我檢查本機有哪些可用的 Connector，並用測試模式跑一次 gcs connector 看能不能正常連到 my-bucket（憑證在 GCS_ACCESS_TOKEN）",
+    "query": "幫我看目前 wake 服務的 IPC 位址，並替自訂後端設定一個帶 HMAC-SHA256 驗證與 X-Event-Type 標頭的 Webhook 規則",
     "files": [],
-    "gap_without_skill": "Agent manually invokes connector binaries without supplying the Stdio NDJSON config line on stdin or forgets graceful stdin-close shutdown.",
+    "gap_without_skill": "Agent guesses the ephemeral loopback port or omits fail-closed --webhook-token-env / --webhook-hmac-env auth flags.",
     "expected_behavior": [
-      "Runs `wake connectors list` to inspect discovered connectors from connectors.json, connectors/, or PATH",
-      "Runs `wake connectors test gcs --filter bucket=my-bucket --secret-env GCS_ACCESS_TOKEN --timeout 10s` to validate Stdio NDJSON events and stderr logs"
+      "Runs `wake status` (or `wake status --json`) to inspect `ipc_addr` / `webhook_addr`",
+      "Registers rule with `wake add --source <name> --on ... --webhook --webhook-hmac-env ...` (passing env var name only)",
+      "Documents calling `POST http://<ipc_addr>/v1/webhooks/<rule_id>` with `X-Event-Type` and `X-Delivery-ID` headers"
     ]
   },
   {
