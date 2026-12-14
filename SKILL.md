@@ -62,8 +62,8 @@ WAKE="$HOME/.agents-hub/skills/waking-agents/bin/wake"
 2. **設定規則與安全性紅線**：
    - 省略 `--session` 預設讀取 `ANTIGRAVITY_CONVERSATION_ID`；跨對話改用 `--session <id>`；開新對話用 `--new-conversation`。
    - 預設 `--once=true`（喚醒成功一次即停用；派送失敗會自動回滾並退避 `10s` 重試）；長期監聽才加 `--repeat`。
-   - `fs` 規則必填 `--path`，可用 `--events` / `--glob` / `--ignore`（禁止 `--on`）；非 `fs` 規則以 `--source` 搭配 `--on`（如 `rsvp.created,rsvp.*`）與 `--filter key=val`（AND 邏輯，支援 `payload.*` / `meta.*` 點分路徑），預設防抖 `0s`、滑動去重窗 `--dedupe-window 60s`。
-   - **憑證隔離紅線**：`--webhook-token-env` 與 `--webhook-hmac-env` **只能傳入環境變數名稱**（如 `WEBHOOK_HMAC_SECRET`），CLI 會拒絕明文 Token 前綴或含 `=`／空白的字串，`rules.json` 與 `events.jsonl` 絕不落地任何機密。
+   - `fs` 規則必填 `--path`，可用 `--events` / `--glob` / `--ignore`（禁止 `--on`）；非 `fs` 規則以 `--source` 搭配 `--on`（如 `order.created,order.*`）與 `--filter key=val`（AND 邏輯，支援 `payload.*` / `meta.*` 點分路徑），預設防抖 `0s`、滑動去重窗 `--dedupe-window 60s`。
+   - **憑證隔離與 Sidecar 環境注入紅線**：`--webhook-token-env` 與 `--webhook-hmac-env` **只能傳入環境變數名稱**（如 `WEBHOOK_HMAC_SECRET`），CLI 會拒絕明文 Token 前綴或含 `=`／空白的字串，`rules.json` 與 `events.jsonl` 絕不落地任何機密。另請注意常駐 `wake daemon` Sidecar 獨立於使用者終端機 shell，必須於 `sidecar.json` 的 `env` 欄位或作業系統使用者／系統級環境變數注入 `WEBHOOK_HMAC_SECRET` / `WEBHOOK_BEARER_TOKEN`（並重啟 Sidecar），否則 Webhook 會 fail-closed 回傳 `503`。
 3. **檢視與清理**：
    - `$WAKE list --all`、`logs --tail 20`（5 MB 自動輪轉留最新 1,000 筆）。
    - `$WAKE disable <id>`、`enable <id>`、`remove <id>`、`prune --dry-run` / `prune --days 7`（絕不誤刪 `ACTIVE` 規則）。
@@ -91,7 +91,7 @@ echo '{"status":"ok"}' | $WAKE emit --source custom --type build.done \
 my-watcher --ndjson | $WAKE emit --stdin --source gcs --type object.updated
 
 # 4. Loopback Webhook Gateway 規則（Bearer + HMAC-SHA256，fail-closed）
-$WAKE add --source tangyuan --on "rsvp.created" --webhook \
+$WAKE add --source app --on "order.created" --webhook \
   --webhook-token-env WEBHOOK_BEARER_TOKEN --webhook-hmac-env WEBHOOK_HMAC_SECRET \
   --prompt "收到 Webhook 事件（{{event.type}}）：{{event.title}}"
 

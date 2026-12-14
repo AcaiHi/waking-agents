@@ -7,17 +7,60 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
-	maxEventPayloadBytes = 1 << 20 // 1 MiB
-	maxDedupeEntries     = 10000
-	onceRetryCooldown    = 10 * time.Second
+	maxEventPayloadBytes    = 1 << 20 // 1 MiB
+	maxEventIdentifierBytes = 128
+	maxDedupeKeyBytes       = 256
+	maxDedupeEntries        = 10000
+	onceRetryCooldown       = 10 * time.Second
 )
+
+var eventIdentifierPattern = regexp.MustCompile(`^[a-z0-9._:/-]+$`)
+
+func hasControlChars(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return true
+		}
+	}
+	return false
+}
+
+func validateEventIdentifier(field, raw string) (string, error) {
+	if hasControlChars(raw) {
+		return "", fmt.Errorf("invalid %s: must not contain control characters or newlines", field)
+	}
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return "", fmt.Errorf("%s is required", field)
+	}
+	if len(v) > maxEventIdentifierBytes {
+		return "", fmt.Errorf("%s exceeds %d bytes limit", field, maxEventIdentifierBytes)
+	}
+	if !eventIdentifierPattern.MatchString(v) {
+		return "", fmt.Errorf("invalid %s %q: must match ^[a-zA-Z0-9._:/-]+$", field, raw)
+	}
+	return v, nil
+}
+
+func validateDedupeKey(raw string) (string, error) {
+	if hasControlChars(raw) {
+		return "", errors.New("invalid dedupe_key: must not contain control characters or newlines")
+	}
+	v := strings.TrimSpace(raw)
+	if len(v) > maxDedupeKeyBytes {
+		return "", fmt.Errorf("dedupe_key exceeds %d bytes limit", maxDedupeKeyBytes)
+	}
+	return v, nil
+}
 
 const (
 	EventStatusDispatched       = "dispatched"
@@ -50,14 +93,23 @@ func (e *EventEnvelope) Normalize() error {
 
 // NormalizeAt validates and canonicalizes an EventEnvelope using the provided reference time.
 func (e *EventEnvelope) NormalizeAt(now time.Time) error {
-	e.Source = strings.ToLower(strings.TrimSpace(e.Source))
-	e.EventType = strings.ToLower(strings.TrimSpace(e.EventType))
-	if e.Source == "" {
-		return errors.New("event source is required")
+	src, err := validateEventIdentifier("event source", e.Source)
+	if err != nil {
+		return err
 	}
-	if e.EventType == "" {
-		return errors.New("event_type is required")
+	e.Source = src
+
+	evType, err := validateEventIdentifier("event_type", e.EventType)
+	if err != nil {
+		return err
 	}
+	e.EventType = evType
+
+	dedupeKey, err := validateDedupeKey(e.DedupeKey)
+	if err != nil {
+		return err
+	}
+	e.DedupeKey = dedupeKey
 
 	e.ID = strings.TrimSpace(e.ID)
 	if e.ID == "" {

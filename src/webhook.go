@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -106,6 +107,8 @@ func (ws *WebhookServer) Start() error {
 	srv := &http.Server{
 		Handler:           ws.mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	ws.mu.Lock()
 	ws.listener = ln
@@ -337,10 +340,30 @@ func verifyWebhookAuth(r *http.Request, body []byte, cfg *WebhookConfig) (int, s
 }
 
 func constantTimeStringEqual(a, b string) bool {
-	if len(a) != len(b) {
-		return false
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+var eventEnvelopeKnownKeys = map[string]struct{}{
+	"id":         {},
+	"source":     {},
+	"event_type": {},
+	"dedupe_key": {},
+	"timestamp":  {},
+	"actor":      {},
+	"title":      {},
+	"url":        {},
+	"summary":    {},
+	"payload":    {},
+	"meta":       {},
+}
+
+func hasNonEnvelopeKeys(rawObj map[string]json.RawMessage) bool {
+	for k := range rawObj {
+		if _, known := eventEnvelopeKnownKeys[k]; !known {
+			return true
+		}
 	}
-	return hmac.Equal([]byte(a), []byte(b))
+	return false
 }
 
 func normalizeWebhookEvent(r *http.Request, body []byte, rule Rule) (EventEnvelope, error) {
@@ -367,8 +390,12 @@ func normalizeWebhookEvent(r *http.Request, body []byte, rule Rule) (EventEnvelo
 				if strings.TrimSpace(env.Source) == "" {
 					env.Source = rule.EffectiveSource()
 				}
-				if strings.TrimSpace(env.DedupeKey) == "" {
+				if env.DedupeKey == "" {
 					env.DedupeKey = deliveryID
+				}
+				// Preserve custom business fields when a third-party JSON object uses top-level "event_type" without an explicit "payload" field.
+				if len(bytes.TrimSpace(env.Payload)) == 0 && hasNonEnvelopeKeys(rawObj) {
+					env.Payload = append(json.RawMessage(nil), trimmed...)
 				}
 				if err := env.Normalize(); err != nil {
 					return EventEnvelope{}, err
@@ -378,7 +405,11 @@ func normalizeWebhookEvent(r *http.Request, body []byte, rule Rule) (EventEnvelo
 		}
 	}
 
-	eventType := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Event-Type")))
+	rawEventType := r.Header.Get("X-Event-Type")
+	if hasControlChars(rawEventType) {
+		return EventEnvelope{}, errors.New("invalid X-Event-Type: must not contain control characters or newlines")
+	}
+	eventType := strings.ToLower(strings.TrimSpace(rawEventType))
 	if eventType == "" {
 		eventType = "webhook.received"
 	}
@@ -397,8 +428,9 @@ func normalizeWebhookEvent(r *http.Request, body []byte, rule Rule) (EventEnvelo
 
 func firstNonEmptyHeader(r *http.Request, names ...string) string {
 	for _, name := range names {
-		if v := strings.TrimSpace(r.Header.Get(name)); v != "" {
-			return v
+		raw := r.Header.Get(name)
+		if strings.TrimSpace(raw) != "" || hasControlChars(raw) {
+			return raw
 		}
 	}
 	return ""

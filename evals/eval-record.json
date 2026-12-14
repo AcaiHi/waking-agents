@@ -189,6 +189,8 @@
     "hypothesis_id": "W8",
     "change_type": "extract",
     "eval_method": "baseline_vs_treatment",
+    "status": "archived_v2",
+    "archived_note": "Historical v2.0.0 record; connectors/, src/supervisor.go, wake connectors, and docs/connector-protocol*.md were removed in v3.0.0 in favor of external producers piped to wake emit --stdin.",
     "target": "src/supervisor.go, src/main.go, docs/connector-protocol.md",
     "scenario": "Extract the 32-line Python Stdio NDJSON connector from `docs/connector-protocol.md`, register via `<temp-home>/connectors.json`, run `wake connectors list` and `wake connectors test`, and verify live Supervisor NDJSON delivery and stdin-EOF shutdown.",
     "edge_case": true,
@@ -215,6 +217,8 @@
     "hypothesis_id": "W9",
     "change_type": "extract",
     "eval_method": "regression",
+    "status": "archived_v2",
+    "archived_note": "Historical v2.0.0 record; connectors/ Go module and wake-source-{github,gcs,discord} binaries were removed in v3.0.0 (superseded by EV-11).",
     "target": "src/*_test.go, connectors/internal/proto, connectors/cmd/wake-source-{github,gcs,discord}",
     "scenario": "Run `go vet ./...`, `go test -race -cover ./...`, and `Benchmark*` across `src/` and `connectors/`, plus verify `wake-source-{github,gcs,discord}.exe` stdin-EOF clean exit behavior.",
     "edge_case": false,
@@ -261,5 +265,33 @@
     },
     "verdict": "ship",
     "rationale": "Verifies fail-closed webhook security isolation alongside strict UML, skill-lint, and open-source sanitization gates."
+  },
+  {
+    "id": "EV-11",
+    "hypothesis_id": "W11",
+    "change_type": "simplify",
+    "eval_method": "baseline_vs_treatment",
+    "target": "src/main.go, src/event.go, src/webhook.go, src/ipc.go, src/matcher.go, docs/producers*.md",
+    "scenario": "Context-free Fresh Eval of v3.0.0 Pure Unix Core: verify removal of `connectors/` and `wake connectors`, live `wake status --json` `ipc_addr`, resilient `wake emit --stdin` (UTF-8 BOM, incompatible flag rejection, mid-stream malformed JSON tolerance, NDJSON `--json` output, and Sidecar restart self-healing), and Loopback Webhook (`X-Event-Type`, top-level `event_type` custom business-field preservation, and HTTP 400 identifier/header bounds).",
+    "edge_case": true,
+    "assertions": [
+      "Repository contains no `connectors/` directory; `wake --version` prints `wake v3.0.0` and `wake connectors list` exits 1 (`unknown subcommand`)",
+      "Live `wake daemon --listen 127.0.0.1:0` exposes `ipc_addr` via `wake status --json` (`daemon_running: true`)",
+      "`wake emit --stdin` rejects incompatible per-event flags (`--title`, etc.), strips UTF-8 BOM on line 1, outputs valid NDJSON under `--json`, dispatches valid lines before and after malformed lines, and exits non-zero on stream errors",
+      "`POST /v1/webhooks/{rule_id}` routes `X-Event-Type` + `X-Delivery-ID` dedupe, preserves custom business fields in `payload` when top-level `event_type` is present without explicit `payload`, and rejects `X-Event-Type` > 128 bytes or `X-Delivery-ID` > 256 bytes with HTTP 400",
+      "`go vet ./...`, `go test -race -cover -count=1 ./...`, micro-benchmarks, `actflow check --strict-uml`, `lint_skill.py`, and sanitization scan all pass with 0 errors"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 1,
+      "notes": "Baseline v2.0.0 bundled 3 platform connector binaries (`connectors/`), lacked `wake emit --stdin`, lacked `ipc_addr` in `wake status`, silently dropped custom business fields when top-level `event_type` was present without `payload`, and did not cap `Source`/`EventType`/`DedupeKey` length or charset."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 5,
+      "notes": "Independent context-free Fresh Eval helper (`wake-v3-eval`) compiled `wake.exe` (`v3.0.0`) in an isolated temp dir and passed 4/4 live E2E scenarios against mock `agentapi.exe`: (1) 0 `connectors/` dirs, `wake --version` -> `wake v3.0.0`, `wake connectors list` -> exit 1 (`unknown subcommand`); (2) `wake status --json` -> `daemon_running: true`, `ipc_addr: 127.0.0.1:58688`; (3) `wake emit --stdin --title foo` -> exit 1; 3-line stream (UTF-8 BOM line 1 + malformed JSON line 2 + valid line 3) exited 1 with 2 valid NDJSON stdout lines and 2 real mock `agentapi` dispatches; (4) HMAC webhook dispatched `X-Event-Type: order.created`, deduplicated repeat `X-Delivery-ID: eval-d1`, preserved `{\"event_type\":\"order.created\",\"order_id\":\"ord-77\",\"tier\":\"pro\"}` into `payload` matching `--filter payload.tier=pro`, and returned HTTP 400 on 129-byte `X-Event-Type` and 257-byte `X-Delivery-ID`. Full unit suite passed `go vet ./...` and `go test -race -cover -count=1 ./...` (40 top-level tests, 81.7% statement coverage), benchmarks showed 0 regression (`BenchmarkMatchRuleEvent` 2.87 us/op, `BenchmarkRenderPrompt` 2.07 us/op, `BenchmarkStoreLoadRules100` 0.86 ms/op), `actflow check --strict-uml` passed 0E/0W, `lint_skill.py` passed 0 errors, and repo scan found 0 private/sensitive strings or emojis."
+    },
+    "verdict": "ship",
+    "rationale": "Validates the v3.0.0 Unix-core simplification, input hardening, BOM/restart-resilient NDJSON piping, and webhook business-field preservation under independent context-free execution."
   }
 ]

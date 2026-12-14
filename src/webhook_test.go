@@ -603,7 +603,7 @@ func TestWebhookGenericNormalizationHeadersAndDedupe(t *testing.T) {
 	seedNonFSRule(t, store, Rule{
 		ID:           "r-gen-wh",
 		Enabled:      true,
-		Source:       "tangyuan",
+		Source:       "app",
 		On:           []string{"*"},
 		Debounce:     "0s",
 		Cooldown:     "0s",
@@ -629,10 +629,10 @@ func TestWebhookGenericNormalizationHeadersAndDedupe(t *testing.T) {
 
 	// 1. Full EventEnvelope JSON body with explicit event_type (omitting source defaults to rule source).
 	code, res1 := sendWH(nil, map[string]any{
-		"event_type": "rsvp.submitted",
+		"event_type": "order.submitted",
 		"actor":      "alice",
-		"title":      "New RSVP",
-		"url":        "https://example.invalid/rsvp/1",
+		"title":      "New Order",
+		"url":        "https://example.invalid/orders/1",
 		"dedupe_key": "env-key-1",
 	})
 	if code != http.StatusOK || res1.Status != EventStatusDispatched {
@@ -641,7 +641,7 @@ func TestWebhookGenericNormalizationHeadersAndDedupe(t *testing.T) {
 
 	// 2. Arbitrary JSON body with X-Event-Type header and X-Delivery-ID.
 	code, res2 := sendWH(map[string]string{
-		"X-Event-Type":  "rsvp.updated",
+		"X-Event-Type":  "order.updated",
 		"X-Delivery-ID": "deliv-hdr-1",
 	}, map[string]any{
 		"name":  "Bob",
@@ -665,20 +665,20 @@ func TestWebhookGenericNormalizationHeadersAndDedupe(t *testing.T) {
 	if len(calls) != 3 {
 		t.Fatalf("expected 3 dispatches, got %d", len(calls))
 	}
-	if !strings.Contains(calls[0].Prompt, "src=tangyuan|type=rsvp.submitted|actor=alice|title=New RSVP|url=https://example.invalid/rsvp/1") {
+	if !strings.Contains(calls[0].Prompt, "src=app|type=order.submitted|actor=alice|title=New Order|url=https://example.invalid/orders/1") {
 		t.Fatalf("unexpected envelope prompt: %q", calls[0].Prompt)
 	}
-	if !strings.Contains(calls[1].Prompt, "src=tangyuan|type=rsvp.updated") {
+	if !strings.Contains(calls[1].Prompt, "src=app|type=order.updated") {
 		t.Fatalf("unexpected X-Event-Type prompt: %q", calls[1].Prompt)
 	}
-	if !strings.Contains(calls[2].Prompt, "src=tangyuan|type=webhook.received") {
+	if !strings.Contains(calls[2].Prompt, "src=app|type=webhook.received") {
 		t.Fatalf("unexpected default fallback prompt: %q", calls[2].Prompt)
 	}
 
 	// Duplicate X-Delivery-ID ("deliv-hdr-1") must be deduplicated without dispatching.
 	beforeDedupe := disp.Count()
 	code, dupRes := sendWH(map[string]string{
-		"X-Event-Type":  "rsvp.updated",
+		"X-Event-Type":  "order.updated",
 		"X-Delivery-ID": "deliv-hdr-1",
 	}, map[string]any{"name": "Bob"})
 	if code != http.StatusOK || dupRes.Status != EventStatusDeduped {
@@ -1080,5 +1080,166 @@ func TestEventBusConcurrentSyncRulesIngestRuleAndWebhookRace(t *testing.T) {
 		if err != nil {
 			t.Fatalf("concurrent webhook/sync error: %v", err)
 		}
+	}
+}
+
+func TestWebhookTopLevelEventTypePreservesBusinessFields(t *testing.T) {
+	home := t.TempDir()
+	disp := newMockDispatcher()
+	const tok = "biz-fields-tok"
+	t.Setenv("WH_BIZ_TOK", tok)
+
+	_, store, _, _, whAddr, cancel, done := startWebhookTestDaemon(t, home, disp, "")
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	seedNonFSRule(t, store, Rule{
+		ID:           "r-biz",
+		Enabled:      true,
+		Source:       "backend",
+		On:           []string{"order.created"},
+		Filter:       map[string]string{"payload.tier": "pro"},
+		Debounce:     "0s",
+		Cooldown:     "0s",
+		DedupeWindow: "0s",
+		Once:         false,
+		Prompt:       "type={{event.type}}|payload={{event.payload}}",
+		Webhook:      &WebhookConfig{Enabled: true, TokenEnv: "WH_BIZ_TOK"},
+	})
+
+	// 1. Third-party JSON with top-level "event_type" and custom business fields (no explicit "payload"):
+	// raw JSON must be preserved into env.Payload so --filter payload.* and {{event.payload}} work.
+	bizBody := []byte(`{"event_type":"order.created","order_id":"ord-99","amount":250,"tier":"pro"}`)
+	code, respBytes := postWebhookRequest(t, whAddr, "/v1/webhooks/r-biz", map[string]string{
+		"Authorization": "Bearer " + tok,
+	}, bizBody)
+	var res WebhookIngestResponse
+	_ = json.Unmarshal(respBytes, &res)
+	if code != http.StatusOK || res.Status != EventStatusDispatched {
+		t.Fatalf("expected 200 dispatched for top-level event_type with business fields, got %d %+v", code, res)
+	}
+	calls := mockCallsSnapshot(disp)
+	if len(calls) != 1 || !strings.Contains(calls[0].Prompt, `"order_id":"ord-99"`) || !strings.Contains(calls[0].Prompt, `"amount":250`) {
+		t.Fatalf("expected preserved business fields in {{event.payload}}, got %+v", calls)
+	}
+
+	// 2. Non-matching custom business field must be filtered out (ignored).
+	ignoredBody := []byte(`{"event_type":"order.created","order_id":"ord-100","tier":"free"}`)
+	code, respBytes = postWebhookRequest(t, whAddr, "/v1/webhooks/r-biz", map[string]string{
+		"Authorization": "Bearer " + tok,
+	}, ignoredBody)
+	_ = json.Unmarshal(respBytes, &res)
+	if code != http.StatusOK || res.Status != EventStatusIgnored {
+		t.Fatalf("expected ignored for tier=free, got %d %+v", code, res)
+	}
+
+	// 3. Pure EventEnvelope (only known 11 keys, no payload) keeps env.Payload empty.
+	req, _ := http.NewRequest(http.MethodPost, "/v1/webhooks/r-biz", nil)
+	pureEnv, err := normalizeWebhookEvent(req, []byte(`{"event_type":"order.created","actor":"alice","title":"Pure"}`), Rule{Source: "backend"})
+	if err != nil {
+		t.Fatalf("normalize pure envelope: %v", err)
+	}
+	if len(pureEnv.Payload) != 0 {
+		t.Fatalf("expected empty Payload for pure EventEnvelope without extra keys, got %s", string(pureEnv.Payload))
+	}
+
+	// 4. Explicit payload alongside extra keys preserves explicit payload without overwriting.
+	explicitEnv, err := normalizeWebhookEvent(req, []byte(`{"event_type":"order.created","extra":1,"payload":{"inner":"kept"}}`), Rule{Source: "backend"})
+	if err != nil {
+		t.Fatalf("normalize explicit payload envelope: %v", err)
+	}
+	if string(explicitEnv.Payload) != `{"inner":"kept"}` {
+		t.Fatalf("expected explicit payload preserved, got %s", string(explicitEnv.Payload))
+	}
+}
+
+func TestWebhookHeaderValidationLimitsAndCharset(t *testing.T) {
+	home := t.TempDir()
+	disp := newMockDispatcher()
+	const tok = "hdr-val-tok"
+	t.Setenv("WH_HDR_TOK", tok)
+
+	_, store, _, _, whAddr, cancel, done := startWebhookTestDaemon(t, home, disp, "")
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	seedNonFSRule(t, store, Rule{
+		ID:           "r-hdr-val",
+		Enabled:      true,
+		Source:       "backend",
+		On:           []string{"*"},
+		Debounce:     "0s",
+		Cooldown:     "0s",
+		DedupeWindow: "60s",
+		Once:         false,
+		Prompt:       "ok {{event.type}}",
+		Webhook:      &WebhookConfig{Enabled: true, TokenEnv: "WH_HDR_TOK"},
+	})
+
+	badCases := []struct {
+		name string
+		hdrs map[string]string
+		body []byte
+	}{
+		{
+			name: "x_event_type_too_long",
+			hdrs: map[string]string{"X-Event-Type": strings.Repeat("e", maxEventIdentifierBytes+1)},
+			body: []byte(`{"ok":true}`),
+		},
+		{
+			name: "x_event_type_whitespace",
+			hdrs: map[string]string{"X-Event-Type": "order created"},
+			body: []byte(`{"ok":true}`),
+		},
+		{
+			name: "x_event_type_invalid_chars",
+			hdrs: map[string]string{"X-Event-Type": "order;inject"},
+			body: []byte(`{"ok":true}`),
+		},
+		{
+			name: "x_delivery_id_too_long",
+			hdrs: map[string]string{"X-Event-Type": "order.created", "X-Delivery-ID": strings.Repeat("d", maxDedupeKeyBytes+1)},
+			body: []byte(`{"ok":true}`),
+		},
+		{
+			name: "x_request_id_too_long",
+			hdrs: map[string]string{"X-Event-Type": "order.created", "X-Request-ID": strings.Repeat("r", maxDedupeKeyBytes+1)},
+			body: []byte(`{"ok":true}`),
+		},
+		{
+			name: "envelope_event_type_newline",
+			hdrs: nil,
+			body: []byte(`{"event_type":"order\ninjected"}`),
+		},
+		{
+			name: "envelope_dedupe_key_newline",
+			hdrs: nil,
+			body: []byte(`{"event_type":"order.created","dedupe_key":"k1\nk2"}`),
+		},
+	}
+
+	for _, tc := range badCases {
+		hdrs := map[string]string{"Authorization": "Bearer " + tok}
+		for k, v := range tc.hdrs {
+			hdrs[k] = v
+		}
+		code, respBytes := postWebhookRequest(t, whAddr, "/v1/webhooks/r-hdr-val", hdrs, tc.body)
+		if code != http.StatusBadRequest {
+			t.Fatalf("case %s: expected HTTP 400, got %d (%s)", tc.name, code, string(respBytes))
+		}
+	}
+
+	// Valid boundary headers must succeed with 200 OK.
+	validCode, validBody := postWebhookRequest(t, whAddr, "/v1/webhooks/r-hdr-val", map[string]string{
+		"Authorization": "Bearer " + tok,
+		"X-Event-Type":  "Order.Created:v1/us-west_2",
+		"X-Delivery-ID": strings.Repeat("k", maxDedupeKeyBytes),
+	}, []byte(`{"ok":true}`))
+	if validCode != http.StatusOK {
+		t.Fatalf("expected 200 for valid boundary headers, got %d (%s)", validCode, string(validBody))
 	}
 }

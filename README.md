@@ -59,16 +59,16 @@
 ### 關鍵治理與安全防線
 
 - **100% 向後相容既有 `rules.json`**：舊版 `v1` 與 `v2.0.0` 規則檔無須遷移即可載入；缺 `source` 視為 `fs`，保留防抖（`1s`）、冷卻暫存不遺失事件（`3s`）、單檔防 atomic-save、Windows `.bat` 直呼 `language_server.exe` 解包與 `agentapi --as-user`/`--title` 互斥契約。
-- **`--on` ＋ `--filter` 與滑動 `dedupe_key` 去重**：`--on` 支援精確比對與字尾萬用字元（如 `rsvp.*`）；`--filter key=val` 採通用 AND 邏輯並支援 `payload.*` / `meta.*` 點分路徑與 JSON 陣列匹配；每條規則擁有獨立滑動去重窗（預設 `60s`、上限 10,000 筆），不同規則互不誤殺。
+- **`--on` ＋ `--filter` 與滑動 `dedupe_key` 去重**：`--on` 支援精確比對與字尾萬用字元（如 `order.*`）；`--filter key=val` 採通用 AND 邏輯並支援 `payload.*` / `meta.*` 點分路徑與 JSON 陣列匹配；每條規則擁有獨立滑動去重窗（預設 `60s`、上限 10,000 筆），不同規則互不誤殺。
 - **廣播 vs 單規則隔離與失敗回滾**：`wake emit` / `--stdin` 走 `EventBus.Ingest` 廣播匹配規則，而 `/v1/webhooks/{rule_id}` 走 `EventBus.IngestRule` 嚴格僅投遞給目標規則；`--once` 規則若派送失敗會回滾 `inFlightOnce` 並等待 `10s` 後允許重試。
-- **嚴格憑證隔離與 Loopback 預設**：`--webhook-token-env` 與 `--webhook-hmac-env` **只儲存環境變數名稱**，CLI 主動拒絕明文 Token 前綴（如 `ghp_`、`github_pat_`、`sk-`、`xoxb-`）或含 `=`／空白之字串；`rules.json`、`events.jsonl` 與 `daemon.json` 永不落地任何秘密；IPC 與 Webhook 預設僅綁定 `127.0.0.1`，Webhook 採 fail-closed 驗證（環境變數空值直接拒絕 `403`/`503`）。
+- **嚴格憑證隔離與 Loopback 預設**：`--webhook-token-env` 與 `--webhook-hmac-env` **只儲存環境變數名稱**，CLI 主動拒絕明文 Token 前綴（如 `ghp_`、`github_pat_`、`sk-`、`xoxb-`）或含 `=`／空白之字串；`rules.json`、`events.jsonl` 與 `daemon.json` 永不落地任何秘密；IPC 與 Webhook 預設僅綁定 `127.0.0.1`，Webhook 採 fail-closed 驗證（環境變數空值直接拒絕 `403`/`503`）。常駐 Sidecar 獨立於終端機 shell，請透過 `sidecar.json` 的 `env` 欄位或作業系統環境變數注入 Webhook 金鑰並重啟 Sidecar。
 - **UTF-8 安全截斷與 Zero Bloat 依賴紀律**：`{{event.*}}` 變數與最終 Prompt 依 Unicode rune 安全截斷（標題/meta 256、摘要 1,000、payload 2,000、總長上限 8,000 runes）。`src/go.mod` 僅直接依賴 `github.com/fsnotify/fsnotify` 與 `golang.org/x/sys`，HTTP 伺服器、HMAC 與 CLI 全以 Go stdlib 實作。
 
 ---
 
 ## 實戰演化與實測數據
 
-`waking-agents` 從 `v0.1.0` 檔案監聽原型起跑，經 `v1.0.0` / `v1.0.1` 完成開源工程化與契約修復、`v2.0.0` 引入事件匯流排與 Connector Framework（#13），再到本次 **純 Unix 核心簡化重構**（移除內建多餘的子程序託管與平台專用 Connector、新增 `wake emit --stdin` NDJSON pipe 串流與通用 Webhook 標頭），完整演進見 [CHANGELOG.md](CHANGELOG.md) 與 [evals/eval-record.json](evals/eval-record.json)。
+`waking-agents` 從 `v0.1.0` 檔案監聽原型起跑，經 `v1.0.0` / `v1.0.1` 完成開源工程化與契約修復、`v2.0.0` 引入事件匯流排與 Connector Framework（#13），再到 **`v3.0.0` 純 Unix 核心簡化重構**（移除內建多餘的子程序託管與平台專用 Connector、新增 `wake emit --stdin` NDJSON pipe 串流與斷線自癒、通用 Webhook 標頭與嚴格輸入驗證），完整演進與遷移指引見 [CHANGELOG.md](CHANGELOG.md) 與 [evals/eval-record.json](evals/eval-record.json)。
 
 ### 競態測試與模組覆蓋率（`go test -race -cover`）
 
@@ -76,7 +76,7 @@
 
 | 模組 | 測試內容 | 通過狀態（`-race`） | 語句覆蓋率 |
 |---|---|---|---|
-| `src/`（單一主程式 `wake`） | 36 項頂層測試（v1/v2 相容、EventBus、IPC `--stdin` 串流、Webhook fail-closed、防抖冷卻去重、雙鎖輪轉與併發壓力） | PASS | **80.9%** |
+| `src/`（單一主程式 `wake`） | 40 項頂層測試（v1/v2 相容、EventBus、IPC `--stdin` BOM/自癒串流、Webhook fail-closed 與輸入驗證、防抖冷卻去重、雙鎖輪轉與併發壓力） | PASS | **81.7%** |
 
 ### Go 微基準測試與二進位產物大小
 
@@ -110,17 +110,17 @@ $WAKE add --name "新論文 PDF" --path "./downloads/papers" --glob "*.pdf" \
   --prompt "有新論文存進來了，請摘要以下檔案重點：\n{{events}}"
 
 # 3. 註冊非 fs 規則，並以 wake emit / --stdin 從外部管線推入事件
-$WAKE add --source tangyuan --on "rsvp.*" --repeat --cooldown 10s \
-  --prompt "報名異動：[{{event.type}}] {{event.title}} | {{event.payload}}"
+$WAKE add --source app --on "order.*" --repeat --cooldown 10s \
+  --prompt "訂單異動：[{{event.type}}] {{event.title}} | {{event.payload}}"
 
 echo '{"passed":true}' | $WAKE emit --source custom --type build.done \
   --title "Pipeline completed" --dedupe-key "eval-42" --payload-file -
 
 # NDJSON 串流管線：省略 source/event_type 時自動套用旗標預設值
-my-producer --ndjson | $WAKE emit --stdin --source tangyuan --type rsvp.updated
+my-producer --ndjson | $WAKE emit --stdin --source app --type order.updated
 
 # 4. Loopback Webhook Gateway（per-rule Bearer + HMAC-SHA256，fail-closed）
-$WAKE add --source tangyuan --on "rsvp.created" --webhook \
+$WAKE add --source app --on "order.created" --webhook \
   --webhook-token-env WEBHOOK_BEARER_TOKEN --webhook-hmac-env WEBHOOK_HMAC_SECRET \
   --prompt "Webhook 事件（{{event.type}}）：{{event.title}}"
 
@@ -177,7 +177,7 @@ waking-agents/
 │   ├── dispatcher.go          agentapi 派送與 Windows .bat 安全解包
 │   ├── sidecar.go             install-sidecar / uninstall-sidecar manifest 管理
 │   ├── pid_{windows,other}.go 跨平台行程存活檢測
-│   ├── *_test.go              36 項頂層測試（-race 80.9% 覆蓋率）與 3 項 Go Benchmarks
+│   ├── *_test.go              40 項頂層測試（-race 81.7% 覆蓋率）與 3 項 Go Benchmarks
 │   └── go.mod
 └── evals/                     評測場景（evals.json）與獨立 Fresh Eval 實測紀錄（eval-record.json）
 ```
@@ -211,7 +211,7 @@ go build -ldflags "-s -w -X main.version=dev" -o ../bin/wake .   # Windows 改�
 ../bin/wake install-sidecar
 ```
 
-### 從 v1.x 升級並熱更新執行中的 Windows Sidecar
+### 從 v1.x / v2.0.0 升級至 v3.0.0 並熱更新執行中的 Windows Sidecar
 
 Windows 無法直接覆寫正在執行中的 `.exe`，且 `sidecar.json` 預設 `restart_policy: always`。更新 `bin\wake.exe` 前請依以下順序操作（**無須動到現有的 `rules.json`**）：
 

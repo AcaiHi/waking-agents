@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1469,8 +1471,8 @@ func TestWakeEmitStdinNDJSONStream(t *testing.T) {
 	seedNonFSRule(t, store, Rule{
 		ID:           "r-stream",
 		Enabled:      true,
-		Source:       "tangyuan",
-		On:           []string{"rsvp.*"},
+		Source:       "app",
+		On:           []string{"order.*"},
 		Debounce:     "0s",
 		Cooldown:     "0s",
 		DedupeWindow: "0s",
@@ -1479,30 +1481,58 @@ func TestWakeEmitStdinNDJSONStream(t *testing.T) {
 	})
 	waitForActiveRules(t, addr, token, 1)
 
-	// 1. Mutual exclusion: --stdin cannot be combined with --payload or --payload-file.
-	if err := cmdEmitWithInput([]string{"--home", home, "--stdin", "--payload", "{}"}, strings.NewReader("")); err == nil {
-		t.Fatalf("expected error combining --stdin and --payload")
+	// 1. Mutual exclusion: --stdin rejects all per-event CLI flags cleanly.
+	disallowedFlags := [][]string{
+		{"--payload", "{}"},
+		{"--payload-file", "-"},
+		{"--actor", "alice"},
+		{"--title", "t"},
+		{"--url", "https://example.invalid"},
+		{"--summary", "s"},
+		{"--dedupe-key", "k"},
+		{"--id", "evt_1"},
+		{"--timestamp", time.Now().Format(time.RFC3339)},
+		{"--meta", "k=v"},
 	}
-	if err := cmdEmitWithInput([]string{"--home", home, "--stdin", "--payload-file", "-"}, strings.NewReader("")); err == nil {
-		t.Fatalf("expected error combining --stdin and --payload-file")
+	for _, pair := range disallowedFlags {
+		args := append([]string{"--home", home, "--stdin"}, pair...)
+		if err := cmdEmitWithIO(args, strings.NewReader(""), io.Discard, io.Discard); err == nil {
+			t.Fatalf("expected error combining --stdin with %v", pair)
+		}
 	}
 
-	// 2. Multi-line NDJSON stream with blank lines, fallback --source/--type, and explicit fields.
+	// 2. Multi-line NDJSON stream with blank lines, UTF-8 BOM, fallback --source/--type, and explicit fields.
 	streamOK := strings.Join([]string{
+		"\uFEFF" + `{"title":"Fallback Alice"}`,
 		"",
-		`{"title":"Fallback Alice"}`,
 		`   `,
-		`{"source":"tangyuan","event_type":"rsvp.updated","title":"Explicit Bob","dedupe_key":"k-bob"}`,
-		`{"event_type":"rsvp.canceled","title":"Partial Carol"}`,
+		`{"source":"app","event_type":"order.updated","title":"Explicit Bob","dedupe_key":"k-bob"}`,
+		`{"event_type":"order.canceled","title":"Partial Carol"}`,
 	}, "\n")
-	if err := cmdEmitWithInput([]string{
+	var jsonOutBuf, errBuf bytes.Buffer
+	if err := cmdEmitWithIO([]string{
 		"--home", home,
 		"--stdin",
-		"--source", "tangyuan",
-		"--type", "rsvp.created",
+		"--source", "app",
+		"--type", "order.created",
 		"--json",
-	}, strings.NewReader(streamOK)); err != nil {
-		t.Fatalf("cmdEmitWithInput --stdin valid stream failed: %v", err)
+	}, strings.NewReader(streamOK), &jsonOutBuf, &errBuf); err != nil {
+		t.Fatalf("cmdEmitWithIO --stdin valid stream failed: %v (stderr=%q)", err, errBuf.String())
+	}
+
+	// Verify --stdin --json wrote valid one-JSON-object-per-line NDJSON to stdout.
+	ndjsonLines := strings.Split(strings.TrimSpace(jsonOutBuf.String()), "\n")
+	if len(ndjsonLines) != 3 {
+		t.Fatalf("expected 3 NDJSON output lines, got %d (%q)", len(ndjsonLines), jsonOutBuf.String())
+	}
+	for i, line := range ndjsonLines {
+		var parsed IngestResponse
+		if err := json.Unmarshal([]byte(line), &parsed); err != nil {
+			t.Fatalf("stdout line %d is not valid JSON (%q): %v", i, line, err)
+		}
+		if parsed.EventID == "" || parsed.MatchedRules != 1 || len(parsed.Results) != 1 || parsed.Results[0].Status != EventStatusDispatched {
+			t.Fatalf("unexpected NDJSON line %d: %+v", i, parsed)
+		}
 	}
 
 	calls := mockCallsSnapshot(disp)
@@ -1510,9 +1540,9 @@ func TestWakeEmitStdinNDJSONStream(t *testing.T) {
 		t.Fatalf("expected 3 dispatches from valid NDJSON stream, got %d (%+v)", len(calls), calls)
 	}
 	wantSubstrings := []string{
-		"stream rsvp.created | Fallback Alice",
-		"stream rsvp.updated | Explicit Bob",
-		"stream rsvp.canceled | Partial Carol",
+		"stream order.created | Fallback Alice",
+		"stream order.updated | Explicit Bob",
+		"stream order.canceled | Partial Carol",
 	}
 	for i, want := range wantSubstrings {
 		if !strings.Contains(calls[i].Prompt, want) {
@@ -1520,25 +1550,331 @@ func TestWakeEmitStdinNDJSONStream(t *testing.T) {
 		}
 	}
 
-	// 3. Resilient streaming: malformed line mid-stream returns error at EOF,
-	// while valid events before AND after the bad line still dispatch cleanly.
+	// 3. Resilient streaming: malformed line and missing source/event_type (without CLI fallback)
+	// return non-nil error at EOF while valid events before and after still dispatch cleanly.
 	streamWithBadLine := strings.Join([]string{
-		`{"source":"tangyuan","event_type":"rsvp.created","title":"Before Bad"}`,
+		`{"source":"app","event_type":"order.created","title":"Before Bad"}`,
 		`{not-valid-json`,
-		`{"source":"tangyuan","event_type":"rsvp.created","title":"After Bad"}`,
+		`{"title":"Missing Source And Type"}`,
+		`{"source":"app","event_type":"order.created","title":"After Bad"}`,
 	}, "\n")
-	if err := cmdEmitWithInput([]string{
+	errBuf.Reset()
+	if err := cmdEmitWithIO([]string{
 		"--home", home,
 		"--stdin",
-	}, strings.NewReader(streamWithBadLine)); err == nil {
-		t.Fatalf("expected non-nil error at EOF when a line in --stdin stream is malformed JSON")
+	}, strings.NewReader(streamWithBadLine), io.Discard, &errBuf); err == nil {
+		t.Fatalf("expected non-nil error at EOF when stream contains malformed JSON and missing fields")
+	} else if !strings.Contains(err.Error(), "2 failed event(s)") {
+		t.Fatalf("expected 2 failed events, got: %v (stderr=%q)", err, errBuf.String())
 	}
 
 	callsAfter := mockCallsSnapshot(disp)
 	if len(callsAfter) != 5 {
-		t.Fatalf("expected valid events before and after malformed line to dispatch (total 5), got %d", len(callsAfter))
+		t.Fatalf("expected valid events before and after bad lines to dispatch (total 5), got %d", len(callsAfter))
 	}
 	if !strings.Contains(callsAfter[3].Prompt, "Before Bad") || !strings.Contains(callsAfter[4].Prompt, "After Bad") {
-		t.Fatalf("unexpected prompts around malformed line: [3]=%q [4]=%q", callsAfter[3].Prompt, callsAfter[4].Prompt)
+		t.Fatalf("unexpected prompts around bad lines: [3]=%q [4]=%q", callsAfter[3].Prompt, callsAfter[4].Prompt)
+	}
+}
+
+type selectiveFailDispatcher struct {
+	mu          sync.Mutex
+	failSubstr  string
+	calls       []recordedDispatch
+}
+
+func (d *selectiveFailDispatcher) Describe() string { return "selective-fail-mock" }
+
+func (d *selectiveFailDispatcher) Dispatch(_ context.Context, rule Rule, prompt string, changes []string) (DispatchResult, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls = append(d.calls, recordedDispatch{
+		Rule:    rule,
+		Prompt:  prompt,
+		Changes: append([]string(nil), changes...),
+		At:      time.Now(),
+	})
+	if d.failSubstr != "" && strings.Contains(prompt, d.failSubstr) {
+		return DispatchResult{}, errors.New("simulated dispatch error")
+	}
+	return DispatchResult{Output: "ok"}, nil
+}
+
+func TestWakeEmitStdinEdgeCasesAndSelfHealing(t *testing.T) {
+	t.Run("dispatch_error_non_zero_and_continues", func(t *testing.T) {
+		home := t.TempDir()
+		disp := &selectiveFailDispatcher{failSubstr: "Boom"}
+		store, addr, token, cancel, done := startTestDaemon(t, home, disp)
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		seedNonFSRule(t, store, Rule{
+			ID:           "r-disp-err",
+			Enabled:      true,
+			Source:       "app",
+			On:           []string{"order.*"},
+			Debounce:     "0s",
+			Cooldown:     "0s",
+			DedupeWindow: "0s",
+			Once:         false,
+			Prompt:       "evt {{event.title}}",
+		})
+		waitForActiveRules(t, addr, token, 1)
+
+		stream := strings.Join([]string{
+			`{"source":"app","event_type":"order.created","title":"Boom"}`,
+			`{"source":"app","event_type":"order.created","title":"Recovered"}`,
+		}, "\n")
+		var stderrBuf bytes.Buffer
+		err := cmdEmitWithIO([]string{"--home", home, "--stdin"}, strings.NewReader(stream), io.Discard, &stderrBuf)
+		if err == nil {
+			t.Fatalf("expected non-nil error when a line's rule dispatch fails")
+		}
+		disp.mu.Lock()
+		n := len(disp.calls)
+		var p0, p1 string
+		if n >= 2 {
+			p0, p1 = disp.calls[0].Prompt, disp.calls[1].Prompt
+		}
+		disp.mu.Unlock()
+		if n != 2 || !strings.Contains(p0, "Boom") || !strings.Contains(p1, "Recovered") {
+			t.Fatalf("expected both lines to be attempted (2 calls), got %d (%q, %q)", n, p0, p1)
+		}
+	})
+
+	t.Run("large_line_128kb_ok_and_over_2mib_errors", func(t *testing.T) {
+		home := t.TempDir()
+		disp := newMockDispatcher()
+		store, addr, token, cancel, done := startTestDaemon(t, home, disp)
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		seedNonFSRule(t, store, Rule{
+			ID:           "r-big",
+			Enabled:      true,
+			Source:       "app",
+			On:           []string{"order.*"},
+			Debounce:     "0s",
+			Cooldown:     "0s",
+			DedupeWindow: "0s",
+			Once:         false,
+			Prompt:       "big {{event.title}}",
+		})
+		waitForActiveRules(t, addr, token, 1)
+
+		bigBlob := strings.Repeat("a", 128*1024)
+		line128k := fmt.Sprintf(`{"source":"app","event_type":"order.created","title":"128KB-OK","payload":{"blob":"%s"}}`, bigBlob)
+		if err := cmdEmitWithIO([]string{"--home", home, "--stdin"}, strings.NewReader(line128k+"\n"), io.Discard, io.Discard); err != nil {
+			t.Fatalf("128KB NDJSON line should succeed without truncation: %v", err)
+		}
+		calls := mockCallsSnapshot(disp)
+		if len(calls) != 1 || !strings.Contains(calls[0].Prompt, "128KB-OK") {
+			t.Fatalf("expected 128KB line dispatch, got %+v", calls)
+		}
+
+		// > 2 MiB line must safely fail scanner without panic.
+		hugeLine := fmt.Sprintf(`{"source":"app","event_type":"order.created","title":"TooBig","payload":"%s"}`, strings.Repeat("x", (2<<20)+1024))
+		if err := cmdEmitWithIO([]string{"--home", home, "--stdin"}, strings.NewReader(hugeLine+"\n"), io.Discard, io.Discard); err == nil {
+			t.Fatalf("expected error for > 2 MiB NDJSON line")
+		}
+	})
+
+	t.Run("sidecar_restart_new_port_and_token_self_heals", func(t *testing.T) {
+		home := t.TempDir()
+		disp1 := newMockDispatcher()
+		store1, addr1, token1, cancel1, done1 := startTestDaemon(t, home, disp1)
+
+		seedNonFSRule(t, store1, Rule{
+			ID:           "r-heal",
+			Enabled:      true,
+			Source:       "app",
+			On:           []string{"deploy.*"},
+			Debounce:     "0s",
+			Cooldown:     "0s",
+			DedupeWindow: "0s",
+			Once:         false,
+			Prompt:       "heal {{event.title}}",
+		})
+		waitForActiveRules(t, addr1, token1, 1)
+
+		pr, pw := io.Pipe()
+		streamDone := make(chan error, 1)
+		go func() {
+			streamDone <- cmdEmitWithIO([]string{"--home", home, "--stdin"}, pr, io.Discard, io.Discard)
+		}()
+
+		// 1. Send first line to daemon #1.
+		_, _ = io.WriteString(pw, `{"source":"app","event_type":"deploy.started","title":"BeforeRestart"}`+"\n")
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) && disp1.Count() < 1 {
+			time.Sleep(15 * time.Millisecond)
+		}
+		if disp1.Count() != 1 {
+			_ = pw.Close()
+			cancel1()
+			<-done1
+			t.Fatalf("expected line 1 to dispatch on daemon #1, got %d", disp1.Count())
+		}
+
+		// 2. Restart daemon on same home (new ephemeral port + new daemon.token).
+		cancel1()
+		<-done1
+
+		disp2 := newMockDispatcher()
+		_, addr2, token2, cancel2, done2 := startTestDaemon(t, home, disp2)
+		defer func() {
+			cancel2()
+			<-done2
+		}()
+		waitForActiveRules(t, addr2, token2, 1)
+		if addr1 == addr2 && token1 == token2 {
+			t.Fatalf("expected restarted daemon to have new addr or token")
+		}
+
+		// 3. Send second line; streamEmitNDJSON must detect connection failure, reload daemon.addr/token, and deliver to daemon #2.
+		_, _ = io.WriteString(pw, `{"source":"app","event_type":"deploy.finished","title":"AfterRestart"}`+"\n")
+		_ = pw.Close()
+
+		if err := <-streamDone; err != nil {
+			t.Fatalf("expected self-healed stream to finish with nil error, got: %v", err)
+		}
+		calls2 := mockCallsSnapshot(disp2)
+		if len(calls2) != 1 || !strings.Contains(calls2[0].Prompt, "AfterRestart") {
+			t.Fatalf("expected daemon #2 to receive AfterRestart after self-heal, got %+v", calls2)
+		}
+	})
+
+	t.Run("http_401_token_rotation_self_heals", func(t *testing.T) {
+		home := t.TempDir()
+		disp := newMockDispatcher()
+		store, addr, token, cancel, done := startTestDaemon(t, home, disp)
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		seedNonFSRule(t, store, Rule{
+			ID:           "r-heal-401",
+			Enabled:      true,
+			Source:       "app",
+			On:           []string{"deploy.*"},
+			Debounce:     "0s",
+			Cooldown:     "0s",
+			DedupeWindow: "0s",
+			Once:         false,
+			Prompt:       "heal401 {{event.title}}",
+		})
+		waitForActiveRules(t, addr, token, 1)
+
+		// Stub server returning 401 simulates stale token before reload.
+		staleSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeJSONResponse(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		}))
+		defer staleSrv.Close()
+		staleAddr := strings.TrimPrefix(staleSrv.URL, "http://")
+
+		err := streamEmitNDJSON(
+			strings.NewReader(`{"source":"app","event_type":"deploy.ok","title":"After401"}`+"\n"),
+			io.Discard,
+			io.Discard,
+			home,
+			&http.Client{Timeout: 5 * time.Second},
+			staleAddr,
+			"stale-token",
+			"",
+			"",
+			false,
+		)
+		if err != nil {
+			t.Fatalf("expected HTTP 401 to reload daemon.addr/token and succeed, got: %v", err)
+		}
+		calls := mockCallsSnapshot(disp)
+		if len(calls) != 1 || !strings.Contains(calls[0].Prompt, "After401") {
+			t.Fatalf("expected dispatch after 401 reload, got %+v", calls)
+		}
+	})
+}
+
+func TestEventEnvelopeIdentifierAndDedupeValidation(t *testing.T) {
+	// 1. Valid boundaries: 128-byte source/event_type with allowed charset and 256-byte dedupe_key.
+	maxSrc := strings.Repeat("a", maxEventIdentifierBytes)
+	maxType := "Order.Created:v1/us-west_2-" + strings.Repeat("b", maxEventIdentifierBytes-len("Order.Created:v1/us-west_2-"))
+	maxKey := strings.Repeat("k", maxDedupeKeyBytes)
+	validEnv := EventEnvelope{
+		Source:    maxSrc,
+		EventType: maxType,
+		DedupeKey: maxKey,
+	}
+	if err := validEnv.Normalize(); err != nil {
+		t.Fatalf("expected boundary-length valid envelope to pass, got: %v", err)
+	}
+	if validEnv.EventType != strings.ToLower(maxType) {
+		t.Fatalf("expected lowercased event_type, got %q", validEnv.EventType)
+	}
+
+	// 2. Invalid source, event_type, and dedupe_key cases.
+	badCases := []struct {
+		name string
+		env  EventEnvelope
+	}{
+		{"source_too_long", EventEnvelope{Source: strings.Repeat("s", maxEventIdentifierBytes+1), EventType: "ok"}},
+		{"source_newline", EventEnvelope{Source: "app\ninjected", EventType: "ok"}},
+		{"source_space", EventEnvelope{Source: "my app", EventType: "ok"}},
+		{"source_invalid_char", EventEnvelope{Source: "app;rm", EventType: "ok"}},
+		{"type_too_long", EventEnvelope{Source: "app", EventType: strings.Repeat("t", maxEventIdentifierBytes+1)}},
+		{"type_newline", EventEnvelope{Source: "app", EventType: "order.created\nfake"}},
+		{"type_control", EventEnvelope{Source: "app", EventType: "order\x00created"}},
+		{"type_space", EventEnvelope{Source: "app", EventType: "order created"}},
+		{"dedupe_too_long", EventEnvelope{Source: "app", EventType: "ok", DedupeKey: strings.Repeat("d", maxDedupeKeyBytes+1)}},
+		{"dedupe_newline", EventEnvelope{Source: "app", EventType: "ok", DedupeKey: "k1\nk2"}},
+		{"dedupe_cr", EventEnvelope{Source: "app", EventType: "ok", DedupeKey: "k1\rk2"}},
+	}
+	for _, tc := range badCases {
+		if err := tc.env.Normalize(); err == nil {
+			t.Fatalf("case %s: expected Normalize error, got nil", tc.name)
+		}
+	}
+
+	// 3. HTTP /v1/emit rejects invalid envelope with 400 Bad Request.
+	home := t.TempDir()
+	disp := newMockDispatcher()
+	_, addr, token, cancel, done := startTestDaemon(t, home, disp)
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	for _, tc := range badCases {
+		body, _ := json.Marshal(tc.env)
+		req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/v1/emit", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatalf("case %s: POST /v1/emit: %v", tc.name, err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("case %s: expected HTTP 400, got %d", tc.name, resp.StatusCode)
+		}
+	}
+
+	// 4. cmdAdd rejects invalid --source.
+	if err := cmdAdd([]string{"--home", home, "--source", "bad source", "--new-conversation", "--prompt", "hi"}); err == nil {
+		t.Fatalf("expected cmdAdd to reject --source with whitespace")
+	}
+
+	// 5. RenderEventPrompt guards unnormalized oversized/newline identifiers.
+	rendered := RenderEventPrompt(Rule{ID: "r1", Prompt: "{{event.source}}|{{event.type}}"}, EventEnvelope{
+		Source:    "bad\n" + strings.Repeat("x", 200),
+		EventType: "evt\r\n" + strings.Repeat("y", 200),
+	}, time.Now())
+	if strings.ContainsAny(rendered, "\r\n") {
+		t.Fatalf("expected RenderEventPrompt to strip newlines from source/event_type, got %q", rendered)
 	}
 }

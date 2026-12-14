@@ -57,16 +57,16 @@ Real-world event pipelines fail in predictable ways: editors fire bursts on atom
 ### Key Engineering Safeguards
 
 - **100% Backward Compatibility with Existing `rules.json`**: Existing v1 and v2.0.0 rules load without migration. Missing `source` defaults to `fs`, preserving `1s` debounce, non-dropping `3s` cooldown deferral, atomic-save single-file watching, safe Windows `.bat` unwrapping to `language_server.exe`, and the `agentapi --as-user`/`--title` mutual-exclusion contract.
-- **Generic `--on`, `--filter`, and Per-Rule Sliding `dedupe_key`**: `--on` supports exact event types and suffix wildcards (`rsvp.*`); `--filter key=val` applies generic AND logic across top-level fields, `meta.*`/`payload.*` dot paths, and JSON arrays; `DedupeCache` isolates keys per `(rule_id, dedupe_key)` (`60s` default window, bounded to 10,000 entries).
+- **Generic `--on`, `--filter`, and Per-Rule Sliding `dedupe_key`**: `--on` supports exact event types and suffix wildcards (`order.*`); `--filter key=val` applies generic AND logic across top-level fields, `meta.*`/`payload.*` dot paths, and JSON arrays; `DedupeCache` isolates keys per `(rule_id, dedupe_key)` (`60s` default window, bounded to 10,000 entries).
 - **Broadcast vs Single-Rule Isolation & Once Rollback**: `wake emit` / `--stdin` broadcasts via `EventBus.Ingest`, whereas `/v1/webhooks/{rule_id}` dispatches via `EventBus.IngestRule` strictly to the owning rule. If a `--once` dispatch fails, `inFlightOnce` rolls back with a `10s` retry cooldown.
-- **Credential Isolation & Fail-Closed Loopback**: `--webhook-token-env` and `--webhook-hmac-env` store environment variable **names only** (rejecting known token prefixes such as `ghp_`, `github_pat_`, `sk-`, `xoxb-`, whitespace, or `=`). Neither `rules.json`, `events.jsonl`, nor `daemon.json` ever persists plaintext secrets. Both IPC and Webhook listeners default to `127.0.0.1` and fail closed (`403`/`503`) if configured env vars are empty at runtime.
+- **Credential Isolation & Fail-Closed Loopback**: `--webhook-token-env` and `--webhook-hmac-env` store environment variable **names only** (rejecting known token prefixes such as `ghp_`, `github_pat_`, `sk-`, `xoxb-`, whitespace, or `=`). Neither `rules.json`, `events.jsonl`, nor `daemon.json` ever persists plaintext secrets. Both IPC and Webhook listeners default to `127.0.0.1` and fail closed (`403`/`503`) if configured env vars are empty at runtime. Because the persistent Sidecar runs independently of your interactive shell, inject webhook secret env vars via `sidecar.json`'s `env` block (and restart the Sidecar) or OS-level user/system environment variables.
 - **UTF-8 Rune Safety & Zero Bloat Core**: `{{event.*}}` placeholders and total rendered prompts are truncated safely on UTF-8 rune boundaries (title/meta 256, summary 1,000, payload 2,000, total prompt 8,000 runes). `src/go.mod` depends solely on `github.com/fsnotify/fsnotify` and `golang.org/x/sys`.
 
 ---
 
 ## Evidence-Driven Evolution & Benchmarks
 
-`waking-agents` evolved from `v0.1.0` (filesystem prototype) through `v1.0.0` / `v1.0.1` (sidecar installer, flag reordering, 5 MB rotation, `wake prune`, `agentapi` flag fix) and `v2.0.0` (event bus, Issue `#13`) to the **Unix core simplification** (removing bundled platform connectors and process supervision while adding `wake emit --stdin` NDJSON piping and generic `X-Event-Type` webhook headers). See [CHANGELOG.md](CHANGELOG.md) and [evals/eval-record.json](evals/eval-record.json) for full history.
+`waking-agents` evolved from `v0.1.0` (filesystem prototype) through `v1.0.0` / `v1.0.1` (sidecar installer, flag reordering, 5 MB rotation, `wake prune`, `agentapi` flag fix) and `v2.0.0` (event bus, Issue `#13`) to the **`v3.0.0` Unix core simplification** (removing bundled platform connectors and process supervision while adding resilient `wake emit --stdin` NDJSON piping with BOM stripping and Sidecar restart self-healing, generic `X-Event-Type` webhook headers with business-field preservation, and strict identifier validation). See [CHANGELOG.md](CHANGELOG.md) and [evals/eval-record.json](evals/eval-record.json) for full history and migration notes.
 
 ### Race-Tested Suite & Statement Coverage (`go test -race -cover`)
 
@@ -74,7 +74,7 @@ All tests run hermetically using `t.TempDir()` and local Mock HTTP servers with 
 
 | Module | Scope | `-race` Status | Statement Coverage |
 |---|---|---|---|
-| `src/` (single `wake` binary) | 36 top-level tests (v1/v2 compat, EventBus, IPC + `--stdin` NDJSON streaming, fail-closed Webhooks, concurrency) | PASS | **80.9%** |
+| `src/` (single `wake` binary) | 40 top-level tests (v1/v2 compat, EventBus, IPC + `--stdin` BOM/self-healing streaming, fail-closed Webhooks & input validation, concurrency) | PASS | **81.7%** |
 
 ### Micro-Benchmarks & Binary Footprint
 
@@ -108,17 +108,17 @@ $WAKE add --name "New Paper PDF" --path "./downloads/papers" --glob "*.pdf" \
   --prompt "New PDF arrived. Please summarize:\n{{events}}"
 
 # 3. Non-fs rule + single or NDJSON piped pushes via wake emit
-$WAKE add --source tangyuan --on "rsvp.*" --repeat --cooldown 10s \
-  --prompt "RSVP update: [{{event.type}}] {{event.title}} | {{event.payload}}"
+$WAKE add --source app --on "order.*" --repeat --cooldown 10s \
+  --prompt "Order update: [{{event.type}}] {{event.title}} | {{event.payload}}"
 
 echo '{"step":"eval","passed":true}' | $WAKE emit --source custom --type build.done \
   --title "Pipeline completed" --dedupe-key "eval-42" --payload-file -
 
 # Stream NDJSON envelopes (omitted source/event_type inherit CLI defaults)
-my-producer --ndjson | $WAKE emit --stdin --source tangyuan --type rsvp.updated
+my-producer --ndjson | $WAKE emit --stdin --source app --type order.updated
 
 # 4. Loopback Webhook Gateway (per-rule Bearer + HMAC-SHA256, fail-closed)
-$WAKE add --source tangyuan --on "rsvp.created" --webhook \
+$WAKE add --source app --on "order.created" --webhook \
   --webhook-token-env WEBHOOK_BEARER_TOKEN --webhook-hmac-env WEBHOOK_HMAC_SECRET \
   --prompt "Webhook received ({{event.type}}): {{event.title}}"
 
@@ -175,7 +175,7 @@ waking-agents/
 │   ├── dispatcher.go          agentapi invocation & Windows .bat safe unwrapping
 │   ├── sidecar.go             install-sidecar / uninstall-sidecar manifest management
 │   ├── pid_{windows,other}.go Cross-platform PID liveness checks
-│   ├── *_test.go              36 top-level tests (-race 80.9% coverage) & 3 Go benchmarks
+│   ├── *_test.go              40 top-level tests (-race 81.7% coverage) & 3 Go benchmarks
 │   └── go.mod
 └── evals/                     Eval scenarios (evals.json) & Fresh Eval evidence (eval-record.json)
 ```
@@ -209,7 +209,7 @@ go build -ldflags "-s -w -X main.version=dev" -o ../bin/wake .   # wake.exe on W
 ../bin/wake install-sidecar
 ```
 
-### Upgrading a Running Windows Sidecar from v1.x
+### Upgrading a Running Windows Sidecar (v1.x / v2.0.0 -> v3.0.0)
 
 Windows locks running `.exe` binaries. With `sidecar.json` set to `restart_policy: always`, stop the running process before overwriting `bin\wake.exe` (your existing `rules.json` remains untouched and intact):
 

@@ -108,7 +108,7 @@ func cmdInstallSidecarTo(args []string, out io.Writer) error {
 
 	manifest := sidecarManifest{
 		DisplayName:   "Agent Wakeup",
-		Description:   "Lets agents register persistent file and folder triggers that wake a target Antigravity session or open a new conversation via agentapi.",
+		Description:   "Lets agents register persistent file, IPC/pipe, and loopback webhook event triggers that wake a target Antigravity session or open a new conversation via agentapi.",
 		Command:       exePath,
 		Args:          []string{"daemon"},
 		RestartPolicy: "always",

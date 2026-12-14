@@ -95,9 +95,9 @@ func printUsage() {
 	fmt.Print(`wake - Event-driven session wakeup tool for Antigravity agents
 
 Usage:
-  wake add     [--source <name>] --path <dir|file> --prompt <text> [options]
+  wake add     [--source <name>] [--path <dir|file>] --prompt <text> [options]
   wake emit    --source <name> --type <event_type> [options]
-  wake emit    --stdin [--source <default>] [--type <default>] [--json]
+  wake emit    --stdin [--source <default>] [--type <default>] [--json] [--home <dir>]
   wake list    [--all] [--json] [--home <dir>]
   wake remove  <rule-id> [--home <dir>]
   wake enable            <rule-id> [--home <dir>]
@@ -265,6 +265,13 @@ func cmdAdd(args []string) error {
 	source := strings.ToLower(strings.TrimSpace(*sourceStr))
 	if source == "" {
 		source = "fs"
+	}
+	if source != "fs" {
+		validatedSource, err := validateEventIdentifier("source", *sourceStr)
+		if err != nil {
+			return err
+		}
+		source = validatedSource
 	}
 
 	if strings.TrimSpace(*prompt) == "" {
@@ -811,7 +818,7 @@ func cmdStatus(args []string) error {
 		if b, readErr := os.ReadFile(store.DaemonAddrPath()); readErr == nil {
 			ipcAddr = strings.TrimSpace(string(b))
 		}
-		if b, readErr := os.ReadFile(filepath.Join(store.HomeDir, "webhook.addr")); readErr == nil {
+		if b, readErr := os.ReadFile(store.WebhookAddrPath()); readErr == nil {
 			webhookAddr = strings.TrimSpace(string(b))
 		}
 	}
@@ -1004,6 +1011,43 @@ func loadDaemonIPCClient(homeDir string) (*http.Client, string, string, error) {
 	return &http.Client{Timeout: 45 * time.Second}, addr, token, nil
 }
 
+type emitTransportError struct {
+	addr string
+	err  error
+}
+
+func (e *emitTransportError) Error() string {
+	return fmt.Sprintf("emit to daemon (%s): %v", e.addr, e.err)
+}
+
+func (e *emitTransportError) Unwrap() error {
+	return e.err
+}
+
+type emitHTTPError struct {
+	statusCode int
+	message    string
+}
+
+func (e *emitHTTPError) Error() string {
+	return fmt.Sprintf("daemon rejected emit (%d): %s", e.statusCode, e.message)
+}
+
+func shouldRetryEmitWithReload(err error) bool {
+	if err == nil {
+		return false
+	}
+	var transErr *emitTransportError
+	if errors.As(err, &transErr) {
+		return true
+	}
+	var httpErr *emitHTTPError
+	if errors.As(err, &httpErr) && httpErr.statusCode == http.StatusUnauthorized {
+		return true
+	}
+	return false
+}
+
 func postEmitEnvelope(client *http.Client, addr, token string, env EventEnvelope) (IngestResponse, error) {
 	reqBody, err := json.Marshal(env)
 	if err != nil {
@@ -1019,7 +1063,7 @@ func postEmitEnvelope(client *http.Client, addr, token string, env EventEnvelope
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return IngestResponse{}, fmt.Errorf("emit to daemon (%s): %w", addr, err)
+		return IngestResponse{}, &emitTransportError{addr: addr, err: err}
 	}
 	defer resp.Body.Close()
 
@@ -1032,9 +1076,9 @@ func postEmitEnvelope(client *http.Client, addr, token string, env EventEnvelope
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(respBytes, &errObj) == nil && errObj.Error != "" {
-			return IngestResponse{}, fmt.Errorf("daemon rejected emit (%d): %s", resp.StatusCode, errObj.Error)
+			return IngestResponse{}, &emitHTTPError{statusCode: resp.StatusCode, message: errObj.Error}
 		}
-		return IngestResponse{}, fmt.Errorf("daemon rejected emit (%d): %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return IngestResponse{}, &emitHTTPError{statusCode: resp.StatusCode, message: strings.TrimSpace(string(respBytes))}
 	}
 
 	var ingestResp IngestResponse
@@ -1044,8 +1088,8 @@ func postEmitEnvelope(client *http.Client, addr, token string, env EventEnvelope
 	return ingestResp, nil
 }
 
-func printIngestSummary(ingestResp IngestResponse) {
-	fmt.Printf("Event %s processed (matched_rules=%d)\n", ingestResp.EventID, ingestResp.MatchedRules)
+func printIngestSummaryTo(w io.Writer, ingestResp IngestResponse) {
+	fmt.Fprintf(w, "Event %s processed (matched_rules=%d)\n", ingestResp.EventID, ingestResp.MatchedRules)
 	for _, r := range ingestResp.Results {
 		line := fmt.Sprintf("  rule=%s status=%s", r.RuleID, r.Status)
 		if r.RetryAfter != "" {
@@ -1054,7 +1098,7 @@ func printIngestSummary(ingestResp IngestResponse) {
 		if r.Error != "" {
 			line += " error=" + r.Error
 		}
-		fmt.Println(line)
+		fmt.Fprintln(w, line)
 	}
 }
 
@@ -1068,6 +1112,10 @@ func firstRuleDispatchError(ingestResp IngestResponse) error {
 }
 
 func cmdEmitWithInput(args []string, stdin io.Reader) error {
+	return cmdEmitWithIO(args, stdin, os.Stdout, os.Stderr)
+}
+
+func cmdEmitWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("emit", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "Override wake state directory")
 	source := fs.String("source", "", "Event source name (required unless --stdin is set; serves as fallback in --stdin mode)")
@@ -1096,14 +1144,24 @@ func cmdEmitWithInput(args []string, stdin io.Reader) error {
 	})
 
 	if *useStdin {
-		if visited["payload"] || visited["payload-file"] {
-			return errors.New("--stdin cannot be combined with --payload or --payload-file")
+		incompatible := []string{
+			"payload", "payload-file", "actor", "title", "url",
+			"summary", "dedupe-key", "id", "timestamp", "meta",
+		}
+		var badFlags []string
+		for _, name := range incompatible {
+			if visited[name] {
+				badFlags = append(badFlags, "--"+name)
+			}
+		}
+		if len(badFlags) > 0 {
+			return fmt.Errorf("--stdin cannot be combined with %s (supply per-event fields in NDJSON input instead)", strings.Join(badFlags, ", "))
 		}
 		client, addr, token, err := loadDaemonIPCClient(*homeDir)
 		if err != nil {
 			return err
 		}
-		return streamEmitNDJSON(stdin, client, addr, token, *source, *eventType, *jsonOut)
+		return streamEmitNDJSON(stdin, stdout, stderr, *homeDir, client, addr, token, *source, *eventType, *jsonOut)
 	}
 
 	if strings.TrimSpace(*source) == "" {
@@ -1164,7 +1222,7 @@ func cmdEmitWithInput(args []string, stdin io.Reader) error {
 		ID:        strings.TrimSpace(*id),
 		Source:    *source,
 		EventType: *eventType,
-		DedupeKey: strings.TrimSpace(*dedupeKey),
+		DedupeKey: *dedupeKey,
 		Timestamp: strings.TrimSpace(*timestamp),
 		Actor:     strings.TrimSpace(*actor),
 		Title:     strings.TrimSpace(*title),
@@ -1187,17 +1245,17 @@ func cmdEmitWithInput(args []string, stdin io.Reader) error {
 	}
 
 	if *jsonOut {
-		if err := printJSON(ingestResp); err != nil {
+		if err := printJSONTo(stdout, ingestResp); err != nil {
 			return err
 		}
 	} else {
-		printIngestSummary(ingestResp)
+		printIngestSummaryTo(stdout, ingestResp)
 	}
 
 	return firstRuleDispatchError(ingestResp)
 }
 
-func streamEmitNDJSON(stdin io.Reader, client *http.Client, addr, token, defaultSource, defaultType string, jsonOut bool) error {
+func streamEmitNDJSON(stdin io.Reader, stdout, stderr io.Writer, homeDir string, client *http.Client, addr, token, defaultSource, defaultType string, jsonOut bool) error {
 	scanner := bufio.NewScanner(stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2<<20)
 
@@ -1205,13 +1263,13 @@ func streamEmitNDJSON(stdin io.Reader, client *http.Client, addr, token, default
 	errCount := 0
 	for scanner.Scan() {
 		lineNo++
-		trimmed := strings.TrimSpace(scanner.Text())
+		trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(scanner.Text()), "\uFEFF"))
 		if trimmed == "" {
 			continue
 		}
 		var env EventEnvelope
 		if err := json.Unmarshal([]byte(trimmed), &env); err != nil {
-			fmt.Fprintf(os.Stderr, "emit line %d: invalid JSON: %v\n", lineNo, err)
+			fmt.Fprintf(stderr, "emit line %d: invalid JSON: %v\n", lineNo, err)
 			errCount++
 			continue
 		}
@@ -1222,28 +1280,34 @@ func streamEmitNDJSON(stdin io.Reader, client *http.Client, addr, token, default
 			env.EventType = strings.TrimSpace(defaultType)
 		}
 		if err := env.Normalize(); err != nil {
-			fmt.Fprintf(os.Stderr, "emit line %d: %v\n", lineNo, err)
+			fmt.Fprintf(stderr, "emit line %d: %v\n", lineNo, err)
 			errCount++
 			continue
 		}
 
 		ingestResp, err := postEmitEnvelope(client, addr, token, env)
+		if err != nil && shouldRetryEmitWithReload(err) {
+			if newClient, newAddr, newToken, reloadErr := loadDaemonIPCClient(homeDir); reloadErr == nil {
+				client, addr, token = newClient, newAddr, newToken
+				ingestResp, err = postEmitEnvelope(client, addr, token, env)
+			}
+		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "emit line %d: %v\n", lineNo, err)
+			fmt.Fprintf(stderr, "emit line %d: %v\n", lineNo, err)
 			errCount++
 			continue
 		}
 		if jsonOut {
-			if err := json.NewEncoder(os.Stdout).Encode(ingestResp); err != nil {
-				fmt.Fprintf(os.Stderr, "emit line %d: write json output: %v\n", lineNo, err)
+			if err := json.NewEncoder(stdout).Encode(ingestResp); err != nil {
+				fmt.Fprintf(stderr, "emit line %d: write json output: %v\n", lineNo, err)
 				errCount++
 				continue
 			}
 		} else {
-			printIngestSummary(ingestResp)
+			printIngestSummaryTo(stdout, ingestResp)
 		}
 		if dispatchErr := firstRuleDispatchError(ingestResp); dispatchErr != nil {
-			fmt.Fprintf(os.Stderr, "emit line %d: %v\n", lineNo, dispatchErr)
+			fmt.Fprintf(stderr, "emit line %d: %v\n", lineNo, dispatchErr)
 			errCount++
 		}
 	}
@@ -1329,7 +1393,11 @@ func checkSidecarEnabledInConfig(sidecarID string) bool {
 }
 
 func printJSON(v any) error {
-	enc := json.NewEncoder(os.Stdout)
+	return printJSONTo(os.Stdout, v)
+}
+
+func printJSONTo(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
 }

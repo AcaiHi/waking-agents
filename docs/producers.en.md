@@ -14,10 +14,10 @@ Whether ingested via `wake emit`, `wake emit --stdin`, or the loopback webhook g
 
 | Field | Required | Description |
 |---|---|---|
-| `source` | Yes (optional default via `--source` in `--stdin` mode) | Event source name (e.g., `gcs`, `github`, `tangyuan`, `ci`) |
-| `event_type` | Yes (optional default via `--type` in `--stdin` mode) | Normalized event type (e.g., `object.updated`, `pr.opened`, `rsvp.created`) |
+| `source` | Yes (optional default via `--source` in `--stdin` mode) | Event source name (e.g., `gcs`, `github`, `app`, `ci`; <= 128 bytes, charset `a-z0-9._:/-`) |
+| `event_type` | Yes (optional default via `--type` in `--stdin` mode) | Normalized event type (e.g., `object.updated`, `pr.opened`, `order.created`; <= 128 bytes, charset `a-z0-9._:/-`) |
 | `id` | No | Custom event ID (auto-generated as `evt_...` if omitted) |
-| `dedupe_key` | No | Sliding deduplication key (duplicates within `60s` default window are suppressed) |
+| `dedupe_key` | No | Sliding deduplication key (duplicates within `60s` default window are suppressed; <= 256 bytes, no control chars/newlines) |
 | `timestamp` | No | RFC3339 timestamp (defaults to current wall-clock time) |
 | `actor` | No | Triggering user or service |
 | `title` | No | Short title (capped at 256 runes during prompt rendering) |
@@ -69,6 +69,7 @@ On Windows PowerShell (zero external dependencies, no `jq` required):
 
 ```powershell
 # 2b. Native Windows PowerShell (no jq required)
+$WAKE = "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe"
 gcloud storage objects describe gs://my-bucket/submissions.json --format="json(name,bucket,generation,metageneration,size)" |
   ConvertFrom-Json |
   ForEach-Object {
@@ -128,26 +129,28 @@ Expose a fail-closed loopback HTTP endpoint (`127.0.0.1` only; `daemon.token` is
 
 ```bash
 # 1. Create webhook-enabled rule (stores env var name only)
-wake add --source tangyuan --on rsvp.created --repeat \
+wake add --source app --on order.created --repeat \
   --webhook --webhook-hmac-env WEBHOOK_HMAC_SECRET \
-  --prompt "New RSVP: {{event.title}} | {{event.payload}}"
+  --prompt "New order: {{event.title}} | {{event.payload}}"
 
 # 2. Discover active loopback ipc_addr / webhook_addr
 wake status --json
 ```
 
+> **Injecting Webhook Secrets into the Sidecar Environment**: The persistent `wake daemon` Sidecar runs as a separate background process independent of your interactive terminal shell. Setting `export WEBHOOK_HMAC_SECRET=...` or `$env:WEBHOOK_HMAC_SECRET = ...` only in a terminal session does **not** propagate to the Sidecar, causing requests to fail closed with HTTP `503`. Provide `WEBHOOK_HMAC_SECRET` / `WEBHOOK_BEARER_TOKEN` in the `env` block of `~/.gemini/config/sidecars/agent-wakeup/sidecar.json` (then restart the Sidecar) or configure them as OS user/system environment variables before starting Antigravity.
+
 `POST http://<ipc_addr>/v1/webhooks/<rule_id>` accepts:
-- **Full `EventEnvelope` JSON** (when `event_type` is present): unmarshaled directly, defaulting `source` to the rule's `source` and `dedupe_key` to `X-Delivery-ID` / `X-Request-ID`.
-- **Any valid JSON body + headers**: `X-Event-Type` sets `event_type` (default `webhook.received`), `X-Delivery-ID` / `X-Request-ID` sets `dedupe_key`, and the raw JSON body becomes `payload` (filterable via `--filter payload.*`).
+- **Full `EventEnvelope` JSON** (when top-level `event_type` is present): unmarshaled directly, defaulting `source` to the rule's `source` and `dedupe_key` to `X-Delivery-ID` / `X-Request-ID`. If `payload` is omitted and the JSON object carries custom business fields outside the 11 standard envelope keys, the raw JSON body is automatically preserved in `payload` so `--filter payload.*` and `{{event.payload}}` never lose data.
+- **Any valid JSON body + headers**: `X-Event-Type` sets `event_type` (default `webhook.received`; <= 128 bytes, charset `a-zA-Z0-9._:/-`), `X-Delivery-ID` / `X-Request-ID` sets `dedupe_key` (<= 256 bytes, no control chars/newlines), and the raw JSON body becomes `payload` (filterable via `--filter payload.*`). Invalid or oversized headers return HTTP `400`.
 
 ```bash
-BODY='{"name":"Alice","count":2}'
+BODY='{"order_id":"ord-101","amount":250}'
 SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_HMAC_SECRET" -hex | awk '{print $2}')"
 
 curl -sS -X POST "http://127.0.0.1:<port>/v1/webhooks/<rule_id>" \
   -H "Content-Type: application/json" \
-  -H "X-Event-Type: rsvp.created" \
-  -H "X-Delivery-ID: rsvp-20261214-01" \
+  -H "X-Event-Type: order.created" \
+  -H "X-Delivery-ID: order-20261214-01" \
   -H "X-Hub-Signature-256: $SIG" \
   -d "$BODY"
 ```

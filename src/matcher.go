@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/fsnotify/fsnotify"
@@ -544,12 +545,25 @@ func compactPayloadJSON(raw json.RawMessage) string {
 	return string(trimmed)
 }
 
+func sanitizeIdentifier(s string) string {
+	s = sanitizeControl(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return sanitizeAndTruncateRunes(b.String(), maxEventIdentifierBytes, truncatedSuffix)
+}
+
 func formatEnvelopeSummaryLine(env EventEnvelope) string {
-	src := env.Source
+	src := sanitizeIdentifier(env.Source)
 	if src == "" {
 		src = "event"
 	}
-	typ := env.EventType
+	typ := sanitizeIdentifier(env.EventType)
 	if typ == "" {
 		typ = "unknown"
 	}
@@ -607,9 +621,11 @@ func renderEventBatchPrompt(r Rule, batch []EventEnvelope, now time.Time) string
 		strings.Contains(template, "{{event.payload}}") ||
 		strings.Contains(template, "{{event.meta.")
 
+	safeSource := sanitizeIdentifier(latest.Source)
+	safeType := sanitizeIdentifier(latest.EventType)
 	if template == "" {
 		template = fmt.Sprintf("[Agent Wakeup %s] 收到來源事件：%s (%s)",
-			sanitizeControl(ruleName), sanitizeControl(latest.Source), sanitizeControl(latest.EventType))
+			sanitizeControl(ruleName), safeSource, safeType)
 	}
 
 	safeTitle := sanitizeAndTruncateRunes(latest.Title, maxPromptTitleRunes, truncatedSuffix)
@@ -624,8 +640,8 @@ func renderEventBatchPrompt(r Rule, batch []EventEnvelope, now time.Time) string
 		"{{rule_id}}", sanitizeControl(r.ID),
 		"{{rule_name}}", sanitizeControl(ruleName),
 		"{{event.id}}", sanitizeControl(latest.ID),
-		"{{event.source}}", sanitizeControl(latest.Source),
-		"{{event.type}}", sanitizeControl(latest.EventType),
+		"{{event.source}}", safeSource,
+		"{{event.type}}", safeType,
 		"{{event.actor}}", sanitizeControl(latest.Actor),
 		"{{event.title}}", safeTitle,
 		"{{event.url}}", sanitizeControl(latest.URL),
@@ -664,7 +680,7 @@ func renderEventBatchPrompt(r Rule, batch []EventEnvelope, now time.Time) string
 		var sb strings.Builder
 		sb.WriteString(rendered)
 		sb.WriteString(fmt.Sprintf("\n\n[Agent Wakeup 事件通知 | rule=%s | source=%s | type=%s | time=%s]",
-			sanitizeControl(r.ID), sanitizeControl(latest.Source), sanitizeControl(latest.EventType), timeStr))
+			sanitizeControl(r.ID), safeSource, safeType, timeStr))
 		if len(batch) > 1 {
 			sb.WriteString(fmt.Sprintf("\ncount=%d", len(batch)))
 		}

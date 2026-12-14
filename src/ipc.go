@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -141,6 +140,8 @@ func (s *IPCServer) Start() error {
 	srv := &http.Server{
 		Handler:           s.mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	boundAddr := ln.Addr().String()
 	s.mu.Lock()
@@ -191,7 +192,7 @@ func (s *IPCServer) authorize(r *http.Request) bool {
 	if presented == "" || s.token == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(presented), []byte(s.token)) == 1
+	return constantTimeStringEqual(presented, s.token)
 }
 
 func writeJSONResponse(w http.ResponseWriter, status int, payload any) {
@@ -254,9 +255,7 @@ func (s *IPCServer) handleEmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.beforeIngest != nil {
-		s.beforeIngest()
-	}
+	s.callBeforeIngest()
 	resp := s.bus.Ingest(r.Context(), env)
 	writeJSONResponse(w, http.StatusOK, resp)
 }

@@ -14,10 +14,10 @@
 
 | 欄位 | 必填 | 說明 |
 |---|---|---|
-| `source` | 是（`--stdin` 可由 CLI `--source` 補預設） | 事件來源名稱（例如 `gcs`、`github`、`tangyuan`、`ci`） |
-| `event_type` | 是（`--stdin` 可由 CLI `--type` 補預設） | 事件類型（例如 `object.updated`、`pr.opened`、`rsvp.created`） |
+| `source` | 是（`--stdin` 可由 CLI `--source` 補預設） | 事件來源名稱（例如 `gcs`、`github`、`app`、`ci`；上限 128 bytes，字元限 `a-z0-9._:/-`） |
+| `event_type` | 是（`--stdin` 可由 CLI `--type` 補預設） | 事件類型（例如 `object.updated`、`pr.opened`、`order.created`；上限 128 bytes，字元限 `a-z0-9._:/-`） |
 | `id` | 否 | 事件 ID（省略時自動產生 `evt_...`） |
-| `dedupe_key` | 否 | 滑動去重鍵（預設 `60s` 視窗內相同 key 不重複喚醒） |
+| `dedupe_key` | 否 | 滑動去重鍵（預設 `60s` 視窗內相同 key 不重複喚醒；上限 256 bytes，禁用控制字元與換行） |
 | `timestamp` | 否 | RFC3339 時間戳記（省略時補當前時間） |
 | `actor` | 否 | 觸發者或帳號 |
 | `title` | 否 | 簡短標題（Prompt 展開上限 256 runes） |
@@ -71,6 +71,7 @@ Windows PowerShell 免裝 `jq` 可直接用內建物件管線轉換：
 
 ```powershell
 # 2b. Windows PowerShell 原生寫法（無需 jq）
+$WAKE = "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe"
 gcloud storage objects describe gs://my-bucket/submissions.json --format="json(name,bucket,generation,metageneration,size)" |
   ConvertFrom-Json |
   ForEach-Object {
@@ -135,26 +136,28 @@ finally:
 
 ```bash
 # 1. 設定規則（憑證僅傳環境變數名稱）
-wake add --source tangyuan --on rsvp.created --repeat \
+wake add --source app --on order.created --repeat \
   --webhook --webhook-hmac-env WEBHOOK_HMAC_SECRET \
-  --prompt "收到新報名：{{event.title}} | {{event.payload}}"
+  --prompt "收到新訂單：{{event.title}} | {{event.payload}}"
 
 # 2. 取得目前 daemon 監聽的本機 IPC / Webhook 位址
 wake status --json
 ```
 
+> **Sidecar 環境變數注入注意**：常駐 `wake daemon` Sidecar 是獨立於目前互動式終端機的子行程；只在目前 shell 執行 `export WEBHOOK_HMAC_SECRET=...` 或 `$env:WEBHOOK_HMAC_SECRET = ...` **不會**傳遞給已在背景執行的 Sidecar，Webhook 會因讀不到金鑰而 fail-closed 回傳 HTTP `503`。請在 `~/.gemini/config/sidecars/agent-wakeup/sidecar.json` 的 `env` 欄位注入 `WEBHOOK_HMAC_SECRET` / `WEBHOOK_BEARER_TOKEN`（修改後重啟 Sidecar），或在啟動 Antigravity 前將其設為作業系統的使用者／系統級環境變數。
+
 外部轉發器打進 `POST http://<ipc_addr>/v1/webhooks/<rule_id>` 時支援兩種格式：
-- **完整 `EventEnvelope` JSON**（含 `event_type` 欄位）：直接解析，`source` 省略時補該規則之 `source`，`dedupe_key` 省略時依序讀取 `X-Delivery-ID` / `X-Request-ID`。
-- **任意 JSON Body ＋ HTTP 標頭**：透過 `X-Event-Type` 指定事件類型（省略時預設為 `webhook.received`），透過 `X-Delivery-ID` 或 `X-Request-ID` 提供去重鍵，原始 JSON 會放入 `payload` 並支援 `--filter payload.*` 過濾。
+- **完整 `EventEnvelope` JSON**（含頂層 `event_type` 欄位）：直接解析，`source` 省略時補該規則之 `source`，`dedupe_key` 省略時依序讀取 `X-Delivery-ID` / `X-Request-ID`。若第三方 JSON 未提供 `payload` 鍵但包含標準 11 鍵以外的自訂業務欄位，系統會自動將原始 JSON 保留進 `payload`，確保 `--filter payload.*` 與 `{{event.payload}}` 不遺失資料。
+- **任意 JSON Body ＋ HTTP 標頭**：透過 `X-Event-Type` 指定事件類型（省略時預設為 `webhook.received`；上限 128 bytes，字元限 `a-zA-Z0-9._:/-`），透過 `X-Delivery-ID` 或 `X-Request-ID` 提供去重鍵（上限 256 bytes，禁用控制字元與換行），原始 JSON 會放入 `payload` 並支援 `--filter payload.*` 過濾；非法或超長標頭一律回傳 HTTP `400`。
 
 ```bash
-BODY='{"name":"Alice","count":2}'
+BODY='{"order_id":"ord-101","amount":250}'
 SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_HMAC_SECRET" -hex | awk '{print $2}')"
 
 curl -sS -X POST "http://127.0.0.1:<port>/v1/webhooks/<rule_id>" \
   -H "Content-Type: application/json" \
-  -H "X-Event-Type: rsvp.created" \
-  -H "X-Delivery-ID: rsvp-20261214-01" \
+  -H "X-Event-Type: order.created" \
+  -H "X-Delivery-ID: order-20261214-01" \
   -H "X-Hub-Signature-256: $SIG" \
   -d "$BODY"
 ```

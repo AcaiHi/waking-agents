@@ -153,6 +153,7 @@ func (s *Store) EventsLogPath() string   { return filepath.Join(s.HomeDir, "even
 func (s *Store) HeartbeatPath() string   { return filepath.Join(s.HomeDir, "daemon.json") }
 func (s *Store) DaemonTokenPath() string { return filepath.Join(s.HomeDir, "daemon.token") }
 func (s *Store) DaemonAddrPath() string  { return filepath.Join(s.HomeDir, "daemon.addr") }
+func (s *Store) WebhookAddrPath() string { return filepath.Join(s.HomeDir, "webhook.addr") }
 
 // withLock acquires the rules.lock cooperative lock file with stale-lock recovery.
 func (s *Store) withLock(fn func() error) error {

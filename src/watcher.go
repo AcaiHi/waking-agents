@@ -429,7 +429,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.mu.Lock()
 		d.Webhook = wh
 		d.mu.Unlock()
-		if err := d.Store.writeBytesAtomicMode(filepath.Join(d.Store.HomeDir, "webhook.addr"), []byte(wh.Addr()+"\n"), 0o600); err != nil {
+		if err := d.Store.writeBytesAtomicMode(d.Store.WebhookAddrPath(), []byte(wh.Addr()+"\n"), 0o600); err != nil {
 			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = wh.Shutdown(shutCtx)
 			_ = ipc.Shutdown(shutCtx)
@@ -682,7 +682,7 @@ func (d *Daemon) shutdown() {
 			log.Printf("warn: webhook shutdown: %v", err)
 		}
 		cancel()
-		_ = os.Remove(filepath.Join(d.Store.HomeDir, "webhook.addr"))
+		_ = os.Remove(d.Store.WebhookAddrPath())
 	}
 	if ipc != nil {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
