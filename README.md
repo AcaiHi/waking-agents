@@ -93,42 +93,38 @@
 
 ## 進階：自己跑 CLI
 
-所有子命令皆支援將旗標放在位置參數前面或後面：
+所有子命令皆支援將旗標放在位置參數前面或後面（假設 `wake` 已安裝於 `PATH`）：
 
 ```bash
-# 優先使用 .agents-hub，未安裝時改用 ~/.claude 或 ~/.gemini/config
-WAKE="$HOME/.agents-hub/skills/waking-agents/bin/wake"   # Windows 為 wake.exe
-# PowerShell 呼叫變數時請加上 `&` 運算子：& $WAKE status
-
 # 1. 版本查詢、Sidecar 註冊與狀態（含目前 IPC / Webhook 位址）
-$WAKE --version
-$WAKE install-sidecar                          # 只寫入 sidecar.json，絕不碰 config.json
-$WAKE status
+wake --version
+wake install-sidecar                          # 只寫入 sidecar.json，絕不碰 config.json
+wake status
 
 # 2. 本機檔案監聽（fs，預設 --once=true、--as-user=true、--debounce 1s）
-$WAKE add --name "新論文 PDF" --path "./downloads/papers" --glob "*.pdf" \
+wake add --name "新論文 PDF" --path "./downloads/papers" --glob "*.pdf" \
   --prompt "有新論文存進來了，請摘要以下檔案重點：\n{{events}}"
 
 # 3. 註冊非 fs 規則，並以 wake emit / --stdin 從外部管線推入事件
-$WAKE add --source app --on "order.*" --repeat --cooldown 10s \
+wake add --source app --on "order.*" --repeat --cooldown 10s \
   --prompt "訂單異動：[{{event.type}}] {{event.title}} | {{event.payload}}"
 
-echo '{"passed":true}' | $WAKE emit --source custom --type build.done \
+echo '{"passed":true}' | wake emit --source custom --type build.done \
   --title "Pipeline completed" --dedupe-key "eval-42" --payload-file -
 
 # NDJSON 串流管線：省略 source/event_type 時自動套用旗標預設值
-my-producer --ndjson | $WAKE emit --stdin --source app --type order.updated
+my-producer --ndjson | wake emit --stdin --source app --type order.updated
 
 # 4. Loopback Webhook Gateway（per-rule Bearer + HMAC-SHA256，fail-closed）
-$WAKE add --source app --on "order.created" --webhook \
+wake add --source app --on "order.created" --webhook \
   --webhook-token-env WEBHOOK_BEARER_TOKEN --webhook-hmac-env WEBHOOK_HMAC_SECRET \
   --prompt "Webhook 事件（{{event.type}}）：{{event.title}}"
 
 # 5. 免常駐逃生口與日常管理
-$WAKE wait --path "./outputs" --glob "*.csv" --debounce 1s --timeout 30m
-$WAKE list --all
-$WAKE logs --tail 20
-$WAKE prune --dry-run
+wake wait --path "./outputs" --glob "*.csv" --debounce 1s --timeout 30m
+wake list --all
+wake logs --tail 20
+wake prune --dry-run
 ```
 
 完整的 Prompt `{{event.*}}` 變數與代理工作流程請見 [SKILL.md](SKILL.md)；外部系統與 Unix Pipe 實作範例請見 [docs/producers.md](docs/producers.md)。
@@ -186,40 +182,40 @@ waking-agents/
 
 ## 安裝與升級
 
-### 方式一：從 GitHub Releases 直接下載四平台執行檔（免安裝 Go）
+### 方式一：從 GitHub Releases 下載四平台執行檔並加入 `PATH`（免安裝 Go）
 
 支援 **Windows (`amd64`)**、**macOS (`arm64` / `amd64`)** 與 **Linux (`amd64`)**：
 
-1. 下載此 skill 到你的技能目錄（例如 `~/.agents-hub/skills/waking-agents`、`~/.claude/skills/waking-agents` 或 `~/.gemini/config/skills/waking-agents`）：
+1. 下載此 skill 到你的 Agent 技能目錄（例如 `~/.claude/skills/waking-agents` 或 `~/.gemini/config/skills/waking-agents`）：
    ```bash
-   git clone https://github.com/AcaiHi/waking-agents.git ~/.agents-hub/skills/waking-agents
+   git clone https://github.com/AcaiHi/waking-agents.git ~/.gemini/config/skills/waking-agents
    ```
-2. 前往 [Releases](https://github.com/AcaiHi/waking-agents/releases) 下載對應作業系統的單一執行檔 `wake` 放入 `<skill-dir>/bin/wake`（Windows 為 `wake.exe`）。
+2. 前往 [Releases](https://github.com/AcaiHi/waking-agents/releases) 下載對應作業系統的單一執行檔，重新命名為 `wake`（Windows 為 `wake.exe`）並放入系統 `PATH` 目錄（例如 `~/.local/bin`、`/usr/local/bin` 或已加入 `PATH` 的 `bin/` 目錄）。
 3. 執行一次註冊 Sidecar manifest，再到 Antigravity Automations Dashboard 啟用 **`Agent Wakeup`**：
    ```bash
-   ~/.agents-hub/skills/waking-agents/bin/wake install-sidecar
+   wake install-sidecar
    ```
 
-### 方式二：從原始碼編譯（需 Go 1.24+）
+### 方式二：從原始碼安裝至 `PATH`（需 Go 1.24+）
 
 ```bash
-git clone https://github.com/AcaiHi/waking-agents.git ~/.agents-hub/skills/waking-agents
-cd ~/.agents-hub/skills/waking-agents/src
-go build -ldflags "-s -w -X main.version=dev" -o ../bin/wake .   # Windows 改為 wake.exe
+git clone https://github.com/AcaiHi/waking-agents.git ~/.gemini/config/skills/waking-agents
+cd ~/.gemini/config/skills/waking-agents/src
+go install -ldflags "-s -w" .
 
-# 註冊 Sidecar manifest（絕不改動 config.json）
-../bin/wake install-sidecar
+# 確認 $GOPATH/bin（通常為 ~/go/bin）在 PATH 中，接著註冊 Sidecar manifest（絕不改動 config.json）
+wake install-sidecar
 ```
 
-### 從 v1.x / v2.0.0 升級至 v3.0.0 並熱更新執行中的 Windows Sidecar
+### 升級並熱更新執行中的 Windows Sidecar
 
-Windows 無法直接覆寫正在執行中的 `.exe`，且 `sidecar.json` 預設 `restart_policy: always`。更新 `bin\wake.exe` 前請依以下順序操作（**無須動到現有的 `rules.json`**）：
+Windows 無法直接覆寫正在執行中的 `.exe`，且 `sidecar.json` 預設 `restart_policy: always`。更新 `wake.exe` 前請依以下順序操作（**無須動到現有的 `rules.json`**）：
 
 ```powershell
-# 1. 先停掉目前背景的 wake 程序，或先替換到暫存名後再重啟
+# 1. 先停掉目前背景的 wake 程序
 Stop-Process -Name wake
-# 2. 覆寫新版 bin\wake.exe（Sidecar 會自動拉起新版）
+# 2. 覆寫新版 wake.exe（Sidecar 會自動拉起新版）
 # 3. 驗證版本與既有規則狀態
-& "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe" --version
-& "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe" status
+wake --version
+wake status
 ```

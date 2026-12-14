@@ -125,7 +125,7 @@ func defaultHomeDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve user home dir: %w", err)
 	}
-	return filepath.Join(home, ".gemini", "antigravity", "waking-agents"), nil
+	return filepath.Join(home, ".gemini", "antigravity", "waking-agents"), nil // skill-lint:allow:no-hardcoded-engine-dir
 }
 
 func NewStore(homeDir string) (*Store, error) {

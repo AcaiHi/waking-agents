@@ -53,12 +53,12 @@ func resolveAgentAPIBinary() (string, []string) {
 	if home, err := os.UserHomeDir(); err == nil {
 		if runtime.GOOS == "windows" {
 			candidates = append(candidates,
-				filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi.bat"),
-				filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi.exe"),
+				filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi.bat"), // skill-lint:allow:no-hardcoded-engine-dir
+				filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi.exe"), // skill-lint:allow:no-hardcoded-engine-dir
 			)
 		} else {
 			candidates = append(candidates,
-				filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi"),
+				filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi"), // skill-lint:allow:no-hardcoded-engine-dir
 			)
 		}
 	}

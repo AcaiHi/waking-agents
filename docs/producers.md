@@ -70,8 +70,7 @@ gcloud storage objects list gs://my-bucket/submissions.json --format=json \
 Windows PowerShell 免裝 `jq` 可直接用內建物件管線轉換：
 
 ```powershell
-# 2b. Windows PowerShell 原生寫法（無需 jq）
-$WAKE = "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe"
+# 2b. Windows PowerShell 原生寫法（無需 jq，假設 wake 已安裝於 PATH）
 gcloud storage objects describe gs://my-bucket/submissions.json --format="json(name,bucket,generation,metageneration,size)" |
   ConvertFrom-Json |
   ForEach-Object {
@@ -82,7 +81,7 @@ gcloud storage objects describe gs://my-bucket/submissions.json --format="json(n
       payload    = $_
     } | ConvertTo-Json -Compress -Depth 6
   } |
-  & $WAKE emit --stdin --source gcs --type object.updated
+  wake emit --stdin --source gcs --type object.updated
 ```
 
 > **長跑輪詢的分工界線（無狀態去重 vs 有狀態游標）**：`wake` 的 `--dedupe-window` 存於 Daemon 記憶體中，用來抑制短期重試與連發重複（重啟 Sidecar 後即歸零）。若需要跨天或定時輪詢外部 API，請由呼叫端腳本自行記錄最後看過的 `generation`／游標並只在數值變化時才 `wake emit`。

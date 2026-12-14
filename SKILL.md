@@ -7,31 +7,16 @@ description: 讓 Agent 透過原生 Go 工具 wake 搭配常駐 Sidecar（Agent 
 
 透過原生編譯的 Go CLI `wake`，讓 Agent 管理本機檔案監聽、Unix pipe 推流與 Loopback Webhook 喚醒規則，並由單一常駐的 **`Agent Wakeup`** Sidecar 跨重啟運行、在條件成立時透過 `agentapi` 喚醒目標對話。直接執行執行檔即可，無需讀取原始碼。
 
-## 執行檔路徑
+## 執行指令（透過 `PATH` 呼叫 `wake`）
 
-在呼叫前，先依作業系統取得完整執行檔路徑（避免在專案目錄執行相對路徑 `bin/wake` 失敗）：
-
-```powershell
-# PowerShell (Windows)：優先使用 .agents-hub，若未安裝則依序回退 .claude / .gemini
-$WAKE = "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe"
-# 備援路徑：
-# $WAKE = "$env:USERPROFILE\.claude\skills\waking-agents\bin\wake.exe"
-# $WAKE = "$env:USERPROFILE\.gemini\config\skills\waking-agents\bin\wake.exe"
-
-# PowerShell 以變數呼叫執行檔時，必須加上呼叫運算子 `&`：
-& $WAKE status
-```
+以下假設 `wake` 已安裝於 `PATH`；未安裝請見 README。
 
 ```bash
-# Bash / Zsh (macOS / Linux)：優先使用 .agents-hub，若未安裝則依序回退 .claude / .gemini
-WAKE="$HOME/.agents-hub/skills/waking-agents/bin/wake"
-# 備援路徑：
-# WAKE="$HOME/.claude/skills/waking-agents/bin/wake"
-# WAKE="$HOME/.gemini/config/skills/waking-agents/bin/wake"
+wake status
 ```
 
 - **旗標順序彈性**：所有子命令皆支援將旗標放在位置參數之前或之後（例如 `wake remove <rule-id> --home <dir>`）。
-- **熱更新注意（Windows）**：更新正在執行的 `bin/wake.exe` 前，須先執行 `Stop-Process -Name wake` 讓 Sidecar（`restart_policy: always`）自動拉起新版；**嚴禁改動** `~/.gemini/antigravity/waking-agents/rules.json`。
+- **熱更新注意（Windows）**：更新正在執行的 `wake.exe` 前，須先執行 `Stop-Process -Name wake` 讓 Sidecar（`restart_policy: always`）自動拉起新版；**嚴禁改動** `~/.gemini/antigravity/waking-agents/rules.json`。
 
 ## 三種平台無關原語與逃生口
 
@@ -47,17 +32,17 @@ WAKE="$HOME/.agents-hub/skills/waking-agents/bin/wake"
 複製此清單並逐項完成：
 
 ```text
-- [ ] 1. 檢查喚醒服務狀態與 IPC 位址：$WAKE status
-- [ ] 2. 若尚未註冊 Sidecar manifest，執行 $WAKE install-sidecar（絕不修改 config.json）
-- [ ] 3. 新增喚醒規則：$WAKE add [options] --prompt <text>
-- [ ] 4. 若是外部事件，讓專案自己的腳本 pipe 給 $WAKE emit --stdin 或推向 Webhook
-- [ ] 5. 確認規則已啟用：$WAKE list
+- [ ] 1. 檢查喚醒服務狀態與 IPC 位址：wake status
+- [ ] 2. 若尚未註冊 Sidecar manifest，執行 wake install-sidecar（絕不修改 config.json）
+- [ ] 3. 新增喚醒規則：wake add [options] --prompt <text>
+- [ ] 4. 若是外部事件，讓專案自己的腳本 pipe 給 wake emit --stdin 或推向 Webhook
+- [ ] 5. 確認規則已啟用：wake list
 - [ ] 6. 若 Daemon running 為 false，引導使用者到 Automations Dashboard 啟用 Agent Wakeup
 ```
 
 1. **檢查狀態與註冊 Sidecar**：
-   - 先執行 `$WAKE status` 確認 `Daemon running: true`（需要對接 Webhook 或 IPC 時可讀 `ipc_addr` / `webhook_addr`）。
-   - 若尚未建立 `~/.gemini/config/sidecars/agent-wakeup/sidecar.json`，執行 `$WAKE install-sidecar`（嚴格不建立也不修改 `~/.gemini/config/config.json`）。
+   - 先執行 `wake status` 確認 `Daemon running: true`（需要對接 Webhook 或 IPC 時可讀 `ipc_addr` / `webhook_addr`）。
+   - 若尚未建立 `~/.gemini/config/sidecars/agent-wakeup/sidecar.json`，執行 `wake install-sidecar`（嚴格不建立也不修改 `~/.gemini/config/config.json`）。
    - **禁止自行修改 `~/.gemini/config/config.json` 啟用 Sidecar**。若 `Daemon running: false`，仍可先寫入規則，再請使用者到 Automations Dashboard 手動啟用 **`Agent Wakeup`** 一次。
 2. **設定規則與安全性紅線**：
    - 省略 `--session` 預設讀取 `ANTIGRAVITY_CONVERSATION_ID`；跨對話改用 `--session <id>`；開新對話用 `--new-conversation`。
@@ -65,41 +50,41 @@ WAKE="$HOME/.agents-hub/skills/waking-agents/bin/wake"
    - `fs` 規則必填 `--path`，可用 `--events` / `--glob` / `--ignore`（禁止 `--on`）；非 `fs` 規則以 `--source` 搭配 `--on`（如 `order.created,order.*`）與 `--filter key=val`（AND 邏輯，支援 `payload.*` / `meta.*` 點分路徑），預設防抖 `0s`、滑動去重窗 `--dedupe-window 60s`。
    - **憑證隔離與 Sidecar 環境注入紅線**：`--webhook-token-env` 與 `--webhook-hmac-env` **只能傳入環境變數名稱**（如 `WEBHOOK_HMAC_SECRET`），CLI 會拒絕明文 Token 前綴或含 `=`／空白的字串，`rules.json` 與 `events.jsonl` 絕不落地任何機密。另請注意常駐 `wake daemon` Sidecar 獨立於使用者終端機 shell，必須於 `sidecar.json` 的 `env` 欄位或作業系統使用者／系統級環境變數注入 `WEBHOOK_HMAC_SECRET` / `WEBHOOK_BEARER_TOKEN`（並重啟 Sidecar），否則 Webhook 會 fail-closed 回傳 `503`。
 3. **檢視與清理**：
-   - `$WAKE list --all`、`logs --tail 20`（5 MB 自動輪轉留最新 1,000 筆）。
-   - `$WAKE disable <id>`、`enable <id>`、`remove <id>`、`prune --dry-run` / `prune --days 7`（絕不誤刪 `ACTIVE` 規則）。
+   - `wake list --all`、`wake logs --tail 20`（5 MB 自動輪轉留最新 1,000 筆）。
+   - `wake disable <id>`、`wake enable <id>`、`wake remove <id>`、`wake prune --dry-run` / `wake prune --days 7`（絕不誤刪 `ACTIVE` 規則）。
 
 ## 常用指令速查
 
 ```bash
 # 1. 狀態檢查（含 IPC / Webhook 位址）與初次註冊 Sidecar（不碰 config.json）
-$WAKE --version
-$WAKE status
-$WAKE install-sidecar
+wake --version
+wake status
+wake install-sidecar
 
 # 2. 本機檔案監聽（fs，預設 --once=true、--as-user=true、--debounce 1s）
-$WAKE add --name "新論文 PDF" --path "./downloads/papers" --glob "*.pdf" \
+wake add --name "新論文 PDF" --path "./downloads/papers" --glob "*.pdf" \
   --prompt "有新論文存進來了，請摘要重點：\n{{events}}"
 
 # 3. 註冊非 fs 規則並由外部腳本透過 wake emit / --stdin 推入事件
-$WAKE add --source gcs --on "object.updated" --filter bucket=my-bucket --repeat \
+wake add --source gcs --on "object.updated" --filter bucket=my-bucket --repeat \
   --prompt "GCS 新物件：{{event.title}} (gen={{event.meta.generation}})"
 
-echo '{"status":"ok"}' | $WAKE emit --source custom --type build.done \
+echo '{"status":"ok"}' | wake emit --source custom --type build.done \
   --title "Nightly build finished" --dedupe-key "build-42" --payload-file -
 
 # 串流 NDJSON：每行一筆 EventEnvelope（省略 source/event_type 時套用旗標預設值）
-my-watcher --ndjson | $WAKE emit --stdin --source gcs --type object.updated
+my-watcher --ndjson | wake emit --stdin --source gcs --type object.updated
 
 # 4. Loopback Webhook Gateway 規則（Bearer + HMAC-SHA256，fail-closed）
-$WAKE add --source app --on "order.created" --webhook \
+wake add --source app --on "order.created" --webhook \
   --webhook-token-env WEBHOOK_BEARER_TOKEN --webhook-hmac-env WEBHOOK_HMAC_SECRET \
   --prompt "收到 Webhook 事件（{{event.type}}）：{{event.title}}"
 
 # 5. 免常駐逃生口與日常管理
-$WAKE wait --path "./outputs" --glob "*.csv" --debounce 1s --timeout 30m
-$WAKE list --all
-$WAKE logs --tail 20
-$WAKE prune --dry-run
+wake wait --path "./outputs" --glob "*.csv" --debounce 1s --timeout 30m
+wake list --all
+wake logs --tail 20
+wake prune --dry-run
 ```
 
 ## Prompt 樣板變數與截斷上限
