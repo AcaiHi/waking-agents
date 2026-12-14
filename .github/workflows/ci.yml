@@ -8,7 +8,7 @@ on:
 
 jobs:
   hygiene:
-    uses: AcaiHi/skill-ci/.github/workflows/skill-hygiene.yml@v1
+    uses: AcaiHi/designing-skills/.github/workflows/skill-hygiene.yml@v1
 
   test:
     name: Test (${{ matrix.os }})
