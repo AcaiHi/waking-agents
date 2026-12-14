@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1256" height="1194" viewBox="0 0 1256 1194">
-<rect x="0" y="0" width="1256" height="1194" fill="#FFFFFF"/>
-<title>waking-agents v2.0.0 Event Bus &amp; Connector Architecture</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="1194" viewBox="0 0 1160 1194">
+<rect x="0" y="0" width="1160" height="1194" fill="#FFFFFF"/>
+<title>waking-agents Pure Unix Event Wakeup Router Architecture</title>
 
 <!-- Phase swimband fills -->
-<rect x="4" y="4" width="1248" height="305" fill="#F8FAFC"/>
-<rect x="4" y="311" width="1248" height="308" fill="#F0FDFA"/>
-<rect x="4" y="621" width="1248" height="216" fill="#EFF6FF"/>
-<rect x="4" y="839" width="1248" height="319" fill="#F8FAFC"/>
+<rect x="4" y="4" width="1152" height="305" fill="#F8FAFC"/>
+<rect x="4" y="311" width="1152" height="308" fill="#F0FDFA"/>
+<rect x="4" y="621" width="1152" height="216" fill="#EFF6FF"/>
+<rect x="4" y="839" width="1152" height="319" fill="#F8FAFC"/>
 <!-- Phase left accent bars -->
 <rect x="4" y="4" width="4" height="305" fill="#475569"/>
 <rect x="4" y="311" width="4" height="308" fill="#0D9488"/>
@@ -14,188 +14,174 @@
 <rect x="4" y="839" width="4" height="319" fill="#1E293B"/>
 <!-- Phase dividers -->
 <g stroke="#E2E8F0" stroke-width="1">
-<line x1="4" y1="310" x2="1252" y2="310"/>
-<line x1="4" y1="620" x2="1252" y2="620"/>
-<line x1="4" y1="838" x2="1252" y2="838"/>
-<line x1="4" y1="1159" x2="1252" y2="1159"/>
+<line x1="4" y1="310" x2="1156" y2="310"/>
+<line x1="4" y1="620" x2="1156" y2="620"/>
+<line x1="4" y1="838" x2="1156" y2="838"/>
+<line x1="4" y1="1159" x2="1156" y2="1159"/>
 </g>
 
 <!-- Control flow edges -->
-<path d="M550 36 V48" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M536 132 H410.57 Q402.57 132 402.57 140 V166" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M402.57 220 V274 Q402.57 282 410.57 282 H533" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M711.68 220 V232" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M564 132 H703.68 Q711.68 132 711.68 140 V166" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M550 102 V114" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M550 291 V411" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M160 508 V520" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M160 422 V454" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M160 574 V590" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M420 508 V520" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M420 422 V454" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M420 574 V590" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M680 508 V520" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M680 422 V454" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M680 574 V590" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M940 508 V520" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M940 422 V454" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M940 574 V590" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M550 601 V633" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M550 687 V699" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M550 753 V765" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M550 819 V897" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M536 915 H417.98 Q409.98 915 409.98 923 V949" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M409.98 1003 V1021 Q409.98 1029 417.98 1029 H533" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M564 915 H719.26 Q727.26 915 727.26 923 V949" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M727.26 1003 V1021 Q727.26 1029 719.26 1029 H567" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M550 1038 V1050" stroke="#334155" stroke-width="1.2" fill="none"/>
-<path d="M550 1104 V1116" stroke="#334155" stroke-width="1.2" fill="none"/>
-<polygon points="550,54 546.5,47 553.5,47" fill="#334155"/>
-<polygon points="402.57,172 399.07,165 406.07,165" fill="#334155"/>
-<polygon points="539,282 532,278.5 532,285.5" fill="#334155"/>
-<polygon points="711.68,238 708.18,231 715.18,231" fill="#334155"/>
-<polygon points="711.68,172 708.18,165 715.18,165" fill="#334155"/>
-<polygon points="550,120 546.5,113 553.5,113" fill="#334155"/>
-<polygon points="550,417 546.5,410 553.5,410" fill="#334155"/>
-<polygon points="160,526 156.5,519 163.5,519" fill="#334155"/>
-<polygon points="160,460 156.5,453 163.5,453" fill="#334155"/>
-<polygon points="160,596 156.5,589 163.5,589" fill="#334155"/>
-<polygon points="420,526 416.5,519 423.5,519" fill="#334155"/>
-<polygon points="420,460 416.5,453 423.5,453" fill="#334155"/>
-<polygon points="420,596 416.5,589 423.5,589" fill="#334155"/>
-<polygon points="680,526 676.5,519 683.5,519" fill="#334155"/>
-<polygon points="680,460 676.5,453 683.5,453" fill="#334155"/>
-<polygon points="680,596 676.5,589 683.5,589" fill="#334155"/>
-<polygon points="940,526 936.5,519 943.5,519" fill="#334155"/>
-<polygon points="940,460 936.5,453 943.5,453" fill="#334155"/>
-<polygon points="940,596 936.5,589 943.5,589" fill="#334155"/>
-<polygon points="550,639 546.5,632 553.5,632" fill="#334155"/>
-<polygon points="550,705 546.5,698 553.5,698" fill="#334155"/>
-<polygon points="550,771 546.5,764 553.5,764" fill="#334155"/>
-<polygon points="550,903 546.5,896 553.5,896" fill="#334155"/>
-<polygon points="409.98,955 406.48,948 413.48,948" fill="#334155"/>
-<polygon points="539,1029 532,1025.5 532,1032.5" fill="#334155"/>
-<polygon points="727.26,955 723.76,948 730.76,948" fill="#334155"/>
-<polygon points="561,1029 568,1025.5 568,1032.5" fill="#334155"/>
-<polygon points="550,1056 546.5,1049 553.5,1049" fill="#334155"/>
-<polygon points="550,1122 546.5,1115 553.5,1115" fill="#334155"/>
+<path d="M565 36 V48" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M551 132 H425.57 Q417.57 132 417.57 140 V166" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M417.57 220 V274 Q417.57 282 425.57 282 H548" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M726.68 220 V232" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M579 132 H718.68 Q726.68 132 726.68 140 V166" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 102 V114" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 291 V411" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M275 508 V520" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M275 422 V454" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M275 574 V590" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 508 V520" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 422 V454" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 574 V590" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M855 508 V520" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M855 422 V454" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M855 574 V590" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 601 V633" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 687 V699" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 753 V765" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 819 V897" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M551 915 H428 Q420 915 420 923 V949" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M420 1003 V1021 Q420 1029 428 1029 H548" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M579 915 H734.26 Q742.26 915 742.26 923 V949" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M742.26 1003 V1021 Q742.26 1029 734.26 1029 H582" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 1038 V1050" stroke="#334155" stroke-width="1.2" fill="none"/>
+<path d="M565 1104 V1116" stroke="#334155" stroke-width="1.2" fill="none"/>
+<polygon points="565,54 561.5,47 568.5,47" fill="#334155"/>
+<polygon points="417.57,172 414.07,165 421.07,165" fill="#334155"/>
+<polygon points="554,282 547,278.5 547,285.5" fill="#334155"/>
+<polygon points="726.68,238 723.18,231 730.18,231" fill="#334155"/>
+<polygon points="726.68,172 723.18,165 730.18,165" fill="#334155"/>
+<polygon points="565,120 561.5,113 568.5,113" fill="#334155"/>
+<polygon points="565,417 561.5,410 568.5,410" fill="#334155"/>
+<polygon points="275,526 271.5,519 278.5,519" fill="#334155"/>
+<polygon points="275,460 271.5,453 278.5,453" fill="#334155"/>
+<polygon points="275,596 271.5,589 278.5,589" fill="#334155"/>
+<polygon points="565,526 561.5,519 568.5,519" fill="#334155"/>
+<polygon points="565,460 561.5,453 568.5,453" fill="#334155"/>
+<polygon points="565,596 561.5,589 568.5,589" fill="#334155"/>
+<polygon points="855,526 851.5,519 858.5,519" fill="#334155"/>
+<polygon points="855,460 851.5,453 858.5,453" fill="#334155"/>
+<polygon points="855,596 851.5,589 858.5,589" fill="#334155"/>
+<polygon points="565,639 561.5,632 568.5,632" fill="#334155"/>
+<polygon points="565,705 561.5,698 568.5,698" fill="#334155"/>
+<polygon points="565,771 561.5,764 568.5,764" fill="#334155"/>
+<polygon points="565,903 561.5,896 568.5,896" fill="#334155"/>
+<polygon points="420,955 416.5,948 423.5,948" fill="#334155"/>
+<polygon points="554,1029 547,1025.5 547,1032.5" fill="#334155"/>
+<polygon points="742.26,955 738.76,948 745.76,948" fill="#334155"/>
+<polygon points="576,1029 583,1025.5 583,1032.5" fill="#334155"/>
+<polygon points="565,1056 561.5,1049 568.5,1049" fill="#334155"/>
+<polygon points="565,1122 561.5,1115 568.5,1115" fill="#334155"/>
 
 <!-- UML nodes -->
-<circle cx="550" cy="29" r="7" fill="#0F172A"/>
-<rect x="435" y="54" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
-<rect x="287.57" y="172" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
-<rect x="596.68" y="172" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
-<circle cx="711.68" cy="247" r="9" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.4"/>
-<circle cx="711.68" cy="247" r="5" fill="#0F172A"/>
-<polygon points="550,120 564,132 550,144 536,132" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
-<rect x="45" y="460" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
-<rect x="45" y="526" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
-<rect x="305" y="460" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
-<rect x="305" y="526" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
-<rect x="565" y="460" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
-<rect x="565" y="526" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
-<rect x="825" y="460" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
-<rect x="825" y="526" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
-<rect x="132" y="417" width="836" height="5" rx="2.5" fill="#0F172A"/>
-<rect x="132" y="596" width="836" height="5" rx="2.5" fill="#0F172A"/>
-<rect x="435" y="639" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
-<rect x="435" y="705" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
-<rect x="435" y="771" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
-<rect x="294.98" y="955" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
-<rect x="612.26" y="955" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
-<polygon points="550,903 564,915 550,927 536,915" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
-<rect x="435" y="1056" width="230" height="48" rx="7" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
-<circle cx="550" cy="1131" r="9" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.4"/>
-<circle cx="550" cy="1131" r="5" fill="#0F172A"/>
+<circle cx="565" cy="29" r="7" fill="#0F172A"/>
+<rect x="435" y="54" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="287.57" y="172" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="596.68" y="172" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+<circle cx="726.68" cy="247" r="9" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.4"/>
+<circle cx="726.68" cy="247" r="5" fill="#0F172A"/>
+<polygon points="565,120 579,132 565,144 551,132" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="145" y="460" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="145" y="526" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="435" y="460" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="435" y="526" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+<rect x="725" y="460" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+<rect x="725" y="526" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+<rect x="247" y="417" width="636" height="5" rx="2.5" fill="#0F172A"/>
+<rect x="247" y="596" width="636" height="5" rx="2.5" fill="#0F172A"/>
+<rect x="435" y="639" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+<rect x="435" y="705" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="435" y="771" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<rect x="290" y="955" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="612.26" y="955" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+<polygon points="565,903 579,915 565,927 551,915" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
+<rect x="435" y="1056" width="260" height="48" rx="7" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
+<circle cx="565" cy="1131" r="9" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.4"/>
+<circle cx="565" cy="1131" r="5" fill="#0F172A"/>
 
 <!-- Merge nodes -->
-<polygon points="550,273 561,282 550,291 539,282" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
-<polygon points="550,1020 561,1029 550,1038 539,1029" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
+<polygon points="565,273 576,282 565,291 554,282" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+<polygon points="565,1020 576,1029 565,1038 554,1029" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.4"/>
 
 <!-- Step labels -->
-<text x="550" y="74" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Parse Rule and Secret Env Vars</text>
-<text x="550" y="90" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Set source, --on, --filter, --secret-env</text>
-<text x="402.57" y="192" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Persist Rule to rules.json</text>
-<text x="402.57" y="208" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">rules.lock write; 500ms hot-reload</text>
-<text x="711.68" y="192" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Run One-Shot Local File Wait</text>
-<text x="711.68" y="208" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">No Sidecar; exit 2 on timeout</text>
-<text x="160" y="480" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Watch Local Files and Dirs</text>
-<text x="160" y="496" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Parent watch + dynamic subtrees</text>
-<text x="160" y="546" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Filter Temp Noise and Coalesce</text>
-<text x="160" y="562" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Ignore *.tmp/~*/.git; batch bursts</text>
-<text x="420" y="480" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Spawn Connector Subprocess</text>
-<text x="420" y="496" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">connectors.json &gt; dir &gt; PATH</text>
-<text x="420" y="546" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Read NDJSON and Isolate Route</text>
-<text x="420" y="562" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Route via IngestRule (2 MiB cap)</text>
-<text x="680" y="480" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Verify Loopback Webhook Auth</text>
-<text x="680" y="496" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Bearer + HMAC X-Hub-Signature-256</text>
-<text x="680" y="546" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Normalize and Isolate Route</text>
-<text x="680" y="562" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Map GitHub; IngestRule (no daemon.token)</text>
-<text x="940" y="480" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Verify Loopback IPC Push</text>
-<text x="940" y="496" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">127.0.0.1 + 0600 daemon.token</text>
-<text x="940" y="546" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Broadcast to Matching Rules</text>
-<text x="940" y="562" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">EventBus.Ingest across non-fs rules</text>
-<text x="550" y="659" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Match Event Type and Filters</text>
-<text x="550" y="675" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">--on (* wildcard) and --filter AND</text>
-<text x="550" y="725" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Deduplicate and Coalesce Bursts</text>
-<text x="550" y="741" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">60s dedupe_key window + cooldown</text>
-<text x="550" y="791" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Render Template with Rune Caps</text>
-<text x="550" y="807" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Title 256 / summary 1k / payload 2k / 8k</text>
-<text x="409.98" y="975" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Dispatch Message to Session</text>
-<text x="409.98" y="991" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">agentapi send-message --as-user</text>
-<text x="727.26" y="975" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Launch New Conversation</text>
-<text x="727.26" y="991" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">agentapi new-conversation (--model)</text>
-<text x="550" y="1076" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Log Event and Rule Lifecycle</text>
-<text x="550" y="1092" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">events.lock, 5 MB rot, once disable</text>
+<text x="565" y="74" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Parse Rule and Webhook Env Vars</text>
+<text x="565" y="90" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Set source, --on, --filter, env var names</text>
+<text x="417.57" y="192" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Persist Rule to rules.json</text>
+<text x="417.57" y="208" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">rules.lock write; 500ms hot-reload</text>
+<text x="726.68" y="192" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Run One-Shot Local File Wait</text>
+<text x="726.68" y="208" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">No Sidecar; exit 2 on timeout</text>
+<text x="275" y="480" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Watch Local Files and Dirs</text>
+<text x="275" y="496" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Parent watch + dynamic subtrees</text>
+<text x="275" y="546" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Filter Temp Noise and Coalesce</text>
+<text x="275" y="562" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Ignore *.tmp/~*/.git; batch bursts</text>
+<text x="565" y="480" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Read Single or Stdin NDJSON Stream</text>
+<text x="565" y="496" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">wake emit / --stdin via 0600 daemon.token</text>
+<text x="565" y="546" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Broadcast to Matching Rules</text>
+<text x="565" y="562" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">EventBus.Ingest across non-fs rules</text>
+<text x="855" y="480" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Verify Loopback Webhook Auth</text>
+<text x="855" y="496" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Bearer + HMAC X-Hub-Signature-256</text>
+<text x="855" y="546" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Normalize X-Event-Type and Isolate</text>
+<text x="855" y="562" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Route via IngestRule (no daemon.token)</text>
+<text x="565" y="659" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Match Event Type and Generic Filters</text>
+<text x="565" y="675" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">--on (* wildcard) and --filter AND</text>
+<text x="565" y="725" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Deduplicate and Coalesce Bursts</text>
+<text x="565" y="741" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">60s dedupe_key window + cooldown</text>
+<text x="565" y="791" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Render Template with Rune Caps</text>
+<text x="565" y="807" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">Title 256 / summary 1k / payload 2k / 8k</text>
+<text x="420" y="975" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Dispatch Message to Session</text>
+<text x="420" y="991" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">agentapi send-message --as-user</text>
+<text x="742.26" y="975" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Launch New Conversation</text>
+<text x="742.26" y="991" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">agentapi new-conversation (--model)</text>
+<text x="565" y="1076" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A">Log Event and Rule Lifecycle</text>
+<text x="565" y="1092" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9" fill="#64748B">events.lock, 5 MB rot, once disable</text>
 
 <!-- Guard and branch labels -->
-<text x="550" y="156" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#0F172A">Persistent Bus or one-shot wait?</text>
-<text x="469.29" y="126" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Persistent: wake add]</text>
-<text x="637.84" y="126" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Escape hatch: wake wait]</text>
-<text x="560" y="410" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="bold" fill="#0D9488">Run Enabled Event Sources in Parallel</text>
-<rect x="133.01" y="429" width="53.99" height="16" rx="3" fill="#F0FDFA"/>
-<text x="160" y="440.5" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">fsnotify</text>
-<rect x="379.8" y="429" width="80.4" height="16" rx="3" fill="#F0FDFA"/>
-<text x="420" y="440.5" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Stdio NDJSON</text>
-<rect x="632.39" y="429" width="95.22" height="16" rx="3" fill="#F0FDFA"/>
-<text x="680" y="440.5" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Webhook Gateway</text>
-<rect x="901.61" y="429" width="76.79" height="16" rx="3" fill="#F0FDFA"/>
-<text x="940" y="440.5" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">wake emit IPC</text>
-<text x="550" y="939" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#0F172A">Select wakeup target mode?</text>
-<text x="472.99" y="909" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Existing: --session]</text>
-<text x="645.63" y="909" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Fresh: --new-conversation]</text>
+<text x="565" y="156" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#0F172A">Persistent Bus or one-shot wait?</text>
+<text x="484.29" y="126" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Persistent: wake add]</text>
+<text x="652.84" y="126" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Escape hatch: wake wait]</text>
+<text x="575" y="410" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="bold" fill="#0D9488">Receive Local and Pushed Events in Parallel</text>
+<rect x="248.01" y="429" width="53.99" height="16" rx="3" fill="#F0FDFA"/>
+<text x="275" y="440.5" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">fsnotify</text>
+<rect x="526.61" y="429" width="76.79" height="16" rx="3" fill="#F0FDFA"/>
+<text x="565" y="440.5" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">wake emit IPC</text>
+<rect x="807.39" y="429" width="95.22" height="16" rx="3" fill="#F0FDFA"/>
+<text x="855" y="440.5" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Webhook Gateway</text>
+<text x="565" y="939" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#0F172A">Select wakeup target mode?</text>
+<text x="485.5" y="909" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Existing: --session]</text>
+<text x="660.63" y="909" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#0F172A">[Fresh: --new-conversation]</text>
 
 <!-- Phase headers -->
 <text x="20" y="26" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="bold" fill="#475569">Phase 1: Rule Registration &amp; Secret Isolation</text>
-<text x="20" y="41" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#64748B">Register multi-source rules via wake add, or block once via wake wait</text>
-<text x="20" y="333" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="bold" fill="#0D9488">Phase 2: Multi-Source Ingestion &amp; Route Isolation</text>
-<text x="20" y="348" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#64748B">Four ingestion channels feed the bus with per-rule vs broadcast isolation</text>
+<text x="20" y="41" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#64748B">Register rules via wake add, or block once via wake wait</text>
+<text x="20" y="333" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="bold" fill="#0D9488">Phase 2: Three Platform-Agnostic Ingestion Paths</text>
+<text x="20" y="348" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#64748B">Local files, Unix pipe push, and loopback webhooks feed the unified bus</text>
 <text x="20" y="643" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="bold" fill="#2563EB">Phase 3: Event Bus Matching, Dedupe &amp; Safe Render</text>
 <text x="20" y="658" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#64748B">Normalize EventEnvelope, enforce sliding dedupe, and truncate UTF-8 safely</text>
 <text x="20" y="861" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="bold" fill="#1E293B">Phase 4: Cross-Session Dispatch &amp; Governance</text>
 <text x="20" y="876" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#64748B">Unwrap Windows .bat safely, rotate audit logs, and isolate secrets</text>
 
 <!-- Callout notes -->
-<path d="M976 419.5 Q1002 401.5 1028 413.5" stroke="#0D9488" stroke-width="1" fill="none"/>
-<circle cx="976" cy="419.5" r="3.2" fill="#0D9488"/>
-<text x="1034" y="416.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">github / gcs / discord / Python</text>
-<text x="1034" y="429.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">1s..60s backoff; stdin 3s graceful stop</text>
-<path d="M673 1080 Q699 1062 725 1074" stroke="#1E293B" stroke-width="1" fill="none"/>
-<circle cx="673" cy="1080" r="3.2" fill="#1E293B"/>
-<text x="731" y="1077" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">--secret-env memory-only isolation</text>
-<text x="731" y="1090" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Zero plaintext secrets on disk</text>
+<path d="M891 419.5 Q917 401.5 943 413.5" stroke="#0D9488" stroke-width="1" fill="none"/>
+<circle cx="891" cy="419.5" r="3.2" fill="#0D9488"/>
+<text x="949" y="416.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">External auth stays in caller scripts</text>
+<text x="949" y="429.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">wake stays a pure local router</text>
+<path d="M703 1080 Q729 1062 755 1074" stroke="#1E293B" stroke-width="1" fill="none"/>
+<circle cx="703" cy="1080" r="3.2" fill="#1E293B"/>
+<text x="761" y="1077" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Webhook stores env var names only</text>
+<text x="761" y="1090" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Zero plaintext secrets on disk</text>
 
 <!-- Legend -->
-<circle cx="424.54" cy="1178" r="5" fill="#0F172A"/>
-<circle cx="441.54" cy="1178" r="6.5" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.2"/>
-<circle cx="441.54" cy="1178" r="3.5" fill="#0F172A"/>
-<text x="455.54" y="1181.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Start / End</text>
-<rect x="533.48" y="1171" width="24" height="14" rx="4" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
-<text x="563.48" y="1181.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Activity</text>
-<polygon points="633.33,1171 642.33,1178 633.33,1185 624.33,1178" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
-<text x="648.33" y="1181.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Decision / Merge</text>
-<rect x="750.6" y="1175.75" width="24" height="4.5" rx="2" fill="#0F172A"/>
-<line x1="756.6" y1="1180.25" x2="756.6" y2="1185" stroke="#0F172A" stroke-width="1.1"/>
-<line x1="768.6" y1="1180.25" x2="768.6" y2="1185" stroke="#0F172A" stroke-width="1.1"/>
-<text x="780.6" y="1181.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Fork / Join</text>
+<circle cx="376.54" cy="1178" r="5" fill="#0F172A"/>
+<circle cx="393.54" cy="1178" r="6.5" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.2"/>
+<circle cx="393.54" cy="1178" r="3.5" fill="#0F172A"/>
+<text x="407.54" y="1181.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Start / End</text>
+<rect x="485.48" y="1171" width="24" height="14" rx="4" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+<text x="515.48" y="1181.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Activity</text>
+<polygon points="585.33,1171 594.33,1178 585.33,1185 576.33,1178" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+<text x="600.33" y="1181.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Decision / Merge</text>
+<rect x="702.6" y="1175.75" width="24" height="4.5" rx="2" fill="#0F172A"/>
+<line x1="708.6" y1="1180.25" x2="708.6" y2="1185" stroke="#0F172A" stroke-width="1.1"/>
+<line x1="720.6" y1="1180.25" x2="720.6" y2="1185" stroke="#0F172A" stroke-width="1.1"/>
+<text x="732.6" y="1181.5" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" fill="#334155">Fork / Join</text>
 </svg>

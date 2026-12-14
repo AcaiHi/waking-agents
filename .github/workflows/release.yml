@@ -20,18 +20,10 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.24"
-          cache-dependency-path: |
-            src/go.mod
-            connectors/go.mod
+          cache-dependency-path: src/go.mod
 
       - name: Verify tests before release (src)
         working-directory: src
-        run: |
-          go vet ./...
-          go test -race -count=1 ./...
-
-      - name: Verify tests before release (connectors)
-        working-directory: connectors
         run: |
           go vet ./...
           go test -race -count=1 ./...
@@ -46,24 +38,6 @@ jobs:
           GOOS=darwin  GOARCH=arm64 go build -ldflags "-s -w -X main.version=${TAG}" -o ../dist/wake-${TAG}-darwin-arm64 .
           GOOS=darwin  GOARCH=amd64 go build -ldflags "-s -w -X main.version=${TAG}" -o ../dist/wake-${TAG}-darwin-amd64 .
           GOOS=linux   GOARCH=amd64 go build -ldflags "-s -w -X main.version=${TAG}" -o ../dist/wake-${TAG}-linux-amd64 .
-
-      - name: Build release connector binaries (connectors)
-        working-directory: connectors
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          mkdir -p ../dist
-          for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64; do
-            os="${target%/*}"
-            arch="${target#*/}"
-            ext=""
-            if [ "${os}" = "windows" ]; then
-              ext=".exe"
-            fi
-            GOOS="${os}" GOARCH="${arch}" go build -ldflags "-s -w" -o "../dist/wake-source-github-${TAG}-${os}-${arch}${ext}" ./cmd/wake-source-github
-            GOOS="${os}" GOARCH="${arch}" go build -ldflags "-s -w" -o "../dist/wake-source-gcs-${TAG}-${os}-${arch}${ext}" ./cmd/wake-source-gcs
-            GOOS="${os}" GOARCH="${arch}" go build -ldflags "-s -w" -o "../dist/wake-source-discord-${TAG}-${os}-${arch}${ext}" ./cmd/wake-source-discord
-          done
           cd ../dist
           sha256sum wake-* > checksums.txt
           cat checksums.txt

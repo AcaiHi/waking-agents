@@ -306,74 +306,6 @@ func parseKeyValueSpecs(inputs []string, label string) (map[string]string, error
 	return out, nil
 }
 
-func isGCSRuleOrEnvelope(r Rule, env EventEnvelope) bool {
-	return r.EffectiveSource() == "gcs" || strings.EqualFold(strings.TrimSpace(env.Source), "gcs")
-}
-
-func isDiscordRuleOrEnvelope(r Rule, env EventEnvelope) bool {
-	return r.EffectiveSource() == "discord" || strings.EqualFold(strings.TrimSpace(env.Source), "discord")
-}
-
-func isGCSExactObject(r Rule) bool {
-	if r.ConnectorConfig == nil {
-		return false
-	}
-	v, ok := r.ConnectorConfig["exact_object"].(bool)
-	return ok && v
-}
-
-func matchCaseInsensitiveSubstring(got any, needleLower string) bool {
-	if got == nil {
-		return false
-	}
-	if arr, ok := got.([]any); ok {
-		for _, elem := range arr {
-			if s, ok := scalarToString(elem); ok && strings.Contains(strings.ToLower(s), needleLower) {
-				return true
-			}
-		}
-		return false
-	}
-	if s, ok := scalarToString(got); ok {
-		return strings.Contains(strings.ToLower(s), needleLower)
-	}
-	return false
-}
-
-func matchDiscordKeyword(env EventEnvelope, want string, payloadMap *map[string]any, payloadParsed *bool) bool {
-	needle := strings.ToLower(want)
-	if needle == "" {
-		return true
-	}
-	if strings.Contains(strings.ToLower(env.Summary), needle) {
-		return true
-	}
-	if content, ok := lookupEnvelopeValue(env, "payload.content", payloadMap, payloadParsed); ok {
-		if matchCaseInsensitiveSubstring(content, needle) {
-			return true
-		}
-	}
-	if env.Meta != nil {
-		if kw, ok := env.Meta["keyword"]; ok {
-			if matchCaseInsensitiveSubstring(kw, needle) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func matchDiscordAnyKey(env EventEnvelope, keys []string, want string, payloadMap *map[string]any, payloadParsed *bool) bool {
-	for _, key := range keys {
-		if got, ok := lookupEnvelopeValue(env, key, payloadMap, payloadParsed); ok {
-			if matchFilterValue(got, want) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // MatchEvent checks whether an EventEnvelope satisfies the rule's --on and --filter criteria.
 func MatchEvent(r Rule, env EventEnvelope) bool {
 	if !matchEventOn(r.On, env.EventType) {
@@ -383,71 +315,12 @@ func MatchEvent(r Rule, env EventEnvelope) bool {
 		return true
 	}
 
-	isGCS := isGCSRuleOrEnvelope(r, env)
-	isDiscord := isDiscordRuleOrEnvelope(r, env)
-	exactGCSObject := isGCSExactObject(r)
-
 	var payloadMap map[string]any
 	payloadParsed := false
 	for k, want := range r.Filter {
-		if isDiscord {
-			switch k {
-			case "keyword":
-				if !matchDiscordKeyword(env, want, &payloadMap, &payloadParsed) {
-					return false
-				}
-				continue
-			case "channel", "channel_id":
-				if !matchDiscordAnyKey(env, []string{
-					"meta.channel",
-					"meta.channel_id",
-					"meta.parent_id",
-					"payload.channel_id",
-					"payload.parent_id",
-					"payload.channel",
-				}, want, &payloadMap, &payloadParsed) {
-					return false
-				}
-				continue
-			case "guild", "guild_id":
-				if !matchDiscordAnyKey(env, []string{
-					"meta.guild",
-					"meta.guild_id",
-					"payload.guild_id",
-					"payload.guild",
-				}, want, &payloadMap, &payloadParsed) {
-					return false
-				}
-				continue
-			}
-		}
-
-		if isGCS && k == "prefix" {
-			got, ok := lookupEnvelopeValue(env, "object", &payloadMap, &payloadParsed)
-			if !ok {
-				got, ok = lookupEnvelopeValue(env, "name", &payloadMap, &payloadParsed)
-			}
-			if !ok {
-				got, ok = lookupEnvelopeValue(env, "prefix", &payloadMap, &payloadParsed)
-			}
-			if !ok || !matchFilterPrefix(got, want) {
-				return false
-			}
-			continue
-		}
-
 		got, ok := lookupEnvelopeValue(env, k, &payloadMap, &payloadParsed)
-		if !ok && isGCS && k == "object" {
-			got, ok = lookupEnvelopeValue(env, "name", &payloadMap, &payloadParsed)
-		}
 		if !ok {
 			return false
-		}
-		if isGCS && k == "object" && !exactGCSObject && strings.HasSuffix(want, "/") {
-			if !matchFilterPrefix(got, want) {
-				return false
-			}
-			continue
 		}
 		if !matchFilterValue(got, want) {
 			return false
@@ -596,25 +469,6 @@ func matchFilterValue(got any, want string) bool {
 	}
 	if s, ok := scalarToString(got); ok {
 		return matchScalarFilter(s, want)
-	}
-	return false
-}
-
-func matchFilterPrefix(got any, want string) bool {
-	if got == nil {
-		return false
-	}
-	prefix := strings.TrimSuffix(want, "*")
-	if arr, ok := got.([]any); ok {
-		for _, elem := range arr {
-			if s, ok := scalarToString(elem); ok && strings.HasPrefix(s, prefix) {
-				return true
-			}
-		}
-		return false
-	}
-	if s, ok := scalarToString(got); ok {
-		return strings.HasPrefix(s, prefix)
 	}
 	return false
 }

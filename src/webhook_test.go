@@ -587,12 +587,12 @@ func TestWebhookAuthModesAndRoutes(t *testing.T) {
 	}
 }
 
-func TestWebhookGitHubNormalizationAndDedupe(t *testing.T) {
+func TestWebhookGenericNormalizationHeadersAndDedupe(t *testing.T) {
 	home := t.TempDir()
 	disp := newMockDispatcher()
 
-	const whSecret = "gh-webhook-hmac-secret"
-	t.Setenv("WH_GH_HMAC", whSecret)
+	const whSecret = "generic-webhook-hmac-secret"
+	t.Setenv("WH_GEN_HMAC", whSecret)
 
 	_, store, _, _, whAddr, cancel, done := startWebhookTestDaemon(t, home, disp, "")
 	defer func() {
@@ -601,228 +601,113 @@ func TestWebhookGitHubNormalizationAndDedupe(t *testing.T) {
 	}()
 
 	seedNonFSRule(t, store, Rule{
-		ID:           "r-gh-wh",
+		ID:           "r-gen-wh",
 		Enabled:      true,
-		Source:       "github",
+		Source:       "tangyuan",
 		On:           []string{"*"},
 		Debounce:     "0s",
 		Cooldown:     "0s",
 		DedupeWindow: "60s",
 		Once:         false,
-		Prompt:       "type={{event.type}}|actor={{event.actor}}|title={{event.title}}|url={{event.url}}",
-		Webhook:      &WebhookConfig{Enabled: true, HMACSecretEnv: "WH_GH_HMAC"},
+		Prompt:       "src={{event.source}}|type={{event.type}}|actor={{event.actor}}|title={{event.title}}|url={{event.url}}",
+		Webhook:      &WebhookConfig{Enabled: true, HMACSecretEnv: "WH_GEN_HMAC"},
 	})
 
-	sendGH := func(event, delivery string, payload map[string]any) (int, IngestResult) {
+	sendWH := func(hdrs map[string]string, payload map[string]any) (int, IngestResult) {
 		raw, _ := json.Marshal(payload)
-		hdrs := map[string]string{
-			"X-GitHub-Event":      event,
+		allHdrs := map[string]string{
 			"X-Hub-Signature-256": computeGitHubHMAC(whSecret, raw),
 		}
-		if delivery != "" {
-			hdrs["X-GitHub-Delivery"] = delivery
+		for k, v := range hdrs {
+			allHdrs[k] = v
 		}
-		code, respBytes := postWebhookRequest(t, whAddr, "/v1/webhooks/r-gh-wh", hdrs, raw)
+		code, respBytes := postWebhookRequest(t, whAddr, "/v1/webhooks/r-gen-wh", allHdrs, raw)
 		var res IngestResult
 		_ = json.Unmarshal(respBytes, &res)
 		return code, res
 	}
 
-	cases := []struct {
-		name      string
-		ghEvent   string
-		delivery  string
-		payload   map[string]any
-		wantType  string
-		wantActor string
-		wantTitle string
-		wantURL   string
-	}{
-		{
-			name:     "pr_opened",
-			ghEvent:  "pull_request",
-			delivery: "deliv-1",
-			payload: map[string]any{
-				"action":     "opened",
-				"sender":     map[string]any{"login": "contributor"},
-				"repository": map[string]any{"full_name": "AcaiHi/waking-agents"},
-				"pull_request": map[string]any{
-					"number":   42,
-					"title":    "Add webhook gateway",
-					"html_url": "https://github.com/AcaiHi/waking-agents/pull/42",
-					"user":     map[string]any{"login": "contributor"},
-				},
-			},
-			wantType:  "pr.opened",
-			wantActor: "contributor",
-			wantTitle: "Add webhook gateway",
-			wantURL:   "https://github.com/AcaiHi/waking-agents/pull/42",
-		},
-		{
-			name:     "pr_review_requested",
-			ghEvent:  "pull_request",
-			delivery: "deliv-2",
-			payload: map[string]any{
-				"action": "review_requested",
-				"sender": map[string]any{"login": "maintainer"},
-				"pull_request": map[string]any{
-					"number":   42,
-					"title":    "Add webhook gateway",
-					"html_url": "https://github.com/AcaiHi/waking-agents/pull/42",
-				},
-			},
-			wantType:  "pr.review_requested",
-			wantActor: "maintainer",
-		},
-		{
-			name:     "pr_synchronize_to_updated",
-			ghEvent:  "pull_request",
-			delivery: "deliv-3",
-			payload: map[string]any{
-				"action": "synchronize",
-				"sender": map[string]any{"login": "contributor"},
-				"pull_request": map[string]any{
-					"number": 42,
-					"title":  "Add webhook gateway",
-				},
-			},
-			wantType: "pr.updated",
-		},
-		{
-			name:     "pr_closed_merged",
-			ghEvent:  "pull_request",
-			delivery: "deliv-4",
-			payload: map[string]any{
-				"action": "closed",
-				"sender": map[string]any{"login": "maintainer"},
-				"pull_request": map[string]any{
-					"number": 42,
-					"title":  "Add webhook gateway",
-					"merged": true,
-				},
-			},
-			wantType: "pr.merged",
-		},
-		{
-			name:     "pr_closed_unmerged",
-			ghEvent:  "pull_request",
-			delivery: "deliv-5",
-			payload: map[string]any{
-				"action": "closed",
-				"sender": map[string]any{"login": "maintainer"},
-				"pull_request": map[string]any{
-					"number": 43,
-					"title":  "Closed PR",
-					"merged": false,
-				},
-			},
-			wantType: "pr.closed",
-		},
-		{
-			name:     "issue_opened",
-			ghEvent:  "issues",
-			delivery: "deliv-6",
-			payload: map[string]any{
-				"action": "opened",
-				"sender": map[string]any{"login": "reporter"},
-				"issue": map[string]any{
-					"number":   13,
-					"title":    "Connector framework",
-					"html_url": "https://github.com/AcaiHi/waking-agents/issues/13",
-				},
-			},
-			wantType:  "issue.opened",
-			wantActor: "reporter",
-			wantTitle: "Connector framework",
-			wantURL:   "https://github.com/AcaiHi/waking-agents/issues/13",
-		},
-		{
-			name:     "issue_comment_created",
-			ghEvent:  "issue_comment",
-			delivery: "deliv-7",
-			payload: map[string]any{
-				"action": "created",
-				"sender": map[string]any{"login": "reviewer"},
-				"issue": map[string]any{
-					"number": 13,
-					"title":  "Connector framework",
-				},
-				"comment": map[string]any{
-					"body":     "Looks clean",
-					"html_url": "https://github.com/AcaiHi/waking-agents/issues/13#issuecomment-1",
-				},
-			},
-			wantType:  "issue_comment.created",
-			wantActor: "reviewer",
-			wantURL:   "https://github.com/AcaiHi/waking-agents/issues/13#issuecomment-1",
-		},
-		{
-			name:     "check_run_failed",
-			ghEvent:  "check_run",
-			delivery: "deliv-8",
-			payload: map[string]any{
-				"action": "completed",
-				"sender": map[string]any{"login": "ci-runner"},
-				"check_run": map[string]any{
-					"name":       "go test -race",
-					"conclusion": "failure",
-					"html_url":   "https://github.com/AcaiHi/waking-agents/runs/99",
-				},
-			},
-			wantType:  "check_run.failed",
-			wantTitle: "go test -race",
-			wantURL:   "https://github.com/AcaiHi/waking-agents/runs/99",
-		},
+	// 1. Full EventEnvelope JSON body with explicit event_type (omitting source defaults to rule source).
+	code, res1 := sendWH(nil, map[string]any{
+		"event_type": "rsvp.submitted",
+		"actor":      "alice",
+		"title":      "New RSVP",
+		"url":        "https://example.invalid/rsvp/1",
+		"dedupe_key": "env-key-1",
+	})
+	if code != http.StatusOK || res1.Status != EventStatusDispatched {
+		t.Fatalf("envelope case: status=%d res=%+v", code, res1)
 	}
 
-	for i, tc := range cases {
-		code, res := sendGH(tc.ghEvent, tc.delivery, tc.payload)
-		if code != http.StatusOK || res.Status != EventStatusDispatched {
-			t.Fatalf("case %s: status=%d res=%+v", tc.name, code, res)
-		}
-		calls := mockCallsSnapshot(disp)
-		if len(calls) != i+1 {
-			t.Fatalf("case %s: expected %d calls, got %d", tc.name, i+1, len(calls))
-		}
-		p := calls[i].Prompt
-		if !strings.Contains(p, "type="+tc.wantType) {
-			t.Fatalf("case %s: prompt %q missing type=%s", tc.name, p, tc.wantType)
-		}
-		if tc.wantActor != "" && !strings.Contains(p, "actor="+tc.wantActor) {
-			t.Fatalf("case %s: prompt %q missing actor=%s", tc.name, p, tc.wantActor)
-		}
-		if tc.wantTitle != "" && !strings.Contains(p, "title="+tc.wantTitle) {
-			t.Fatalf("case %s: prompt %q missing title=%s", tc.name, p, tc.wantTitle)
-		}
-		if tc.wantURL != "" && !strings.Contains(p, "url="+tc.wantURL) {
-			t.Fatalf("case %s: prompt %q missing url=%s", tc.name, p, tc.wantURL)
-		}
+	// 2. Arbitrary JSON body with X-Event-Type header and X-Delivery-ID.
+	code, res2 := sendWH(map[string]string{
+		"X-Event-Type":  "rsvp.updated",
+		"X-Delivery-ID": "deliv-hdr-1",
+	}, map[string]any{
+		"name":  "Bob",
+		"count": 2,
+	})
+	if code != http.StatusOK || res2.Status != EventStatusDispatched {
+		t.Fatalf("X-Event-Type case: status=%d res=%+v", code, res2)
 	}
 
-	// Duplicate X-GitHub-Delivery ("deliv-1") must be deduplicated without triggering a new dispatch.
+	// 3. Arbitrary JSON body without X-Event-Type falls back to webhook.received and X-Request-ID dedupe.
+	code, res3 := sendWH(map[string]string{
+		"X-Request-ID": "req-fallback-1",
+	}, map[string]any{
+		"ping": true,
+	})
+	if code != http.StatusOK || res3.Status != EventStatusDispatched {
+		t.Fatalf("default fallback case: status=%d res=%+v", code, res3)
+	}
+
+	calls := mockCallsSnapshot(disp)
+	if len(calls) != 3 {
+		t.Fatalf("expected 3 dispatches, got %d", len(calls))
+	}
+	if !strings.Contains(calls[0].Prompt, "src=tangyuan|type=rsvp.submitted|actor=alice|title=New RSVP|url=https://example.invalid/rsvp/1") {
+		t.Fatalf("unexpected envelope prompt: %q", calls[0].Prompt)
+	}
+	if !strings.Contains(calls[1].Prompt, "src=tangyuan|type=rsvp.updated") {
+		t.Fatalf("unexpected X-Event-Type prompt: %q", calls[1].Prompt)
+	}
+	if !strings.Contains(calls[2].Prompt, "src=tangyuan|type=webhook.received") {
+		t.Fatalf("unexpected default fallback prompt: %q", calls[2].Prompt)
+	}
+
+	// Duplicate X-Delivery-ID ("deliv-hdr-1") must be deduplicated without dispatching.
 	beforeDedupe := disp.Count()
-	code, dupRes := sendGH("pull_request", "deliv-1", cases[0].payload)
+	code, dupRes := sendWH(map[string]string{
+		"X-Event-Type":  "rsvp.updated",
+		"X-Delivery-ID": "deliv-hdr-1",
+	}, map[string]any{"name": "Bob"})
 	if code != http.StatusOK || dupRes.Status != EventStatusDeduped {
-		t.Fatalf("duplicate X-GitHub-Delivery: expected 200 + deduped, got %d %+v", code, dupRes)
+		t.Fatalf("duplicate X-Delivery-ID: expected 200 + deduped, got %d %+v", code, dupRes)
+	}
+	// Duplicate X-Request-ID ("req-fallback-1") must also be deduplicated.
+	code, dupReqRes := sendWH(map[string]string{
+		"X-Request-ID": "req-fallback-1",
+	}, map[string]any{"ping": true})
+	if code != http.StatusOK || dupReqRes.Status != EventStatusDeduped {
+		t.Fatalf("duplicate X-Request-ID: expected 200 + deduped, got %d %+v", code, dupReqRes)
 	}
 	if disp.Count() != beforeDedupe {
-		t.Fatalf("duplicate delivery dispatched unexpectedly: count=%d want=%d", disp.Count(), beforeDedupe)
+		t.Fatalf("duplicate deliveries dispatched unexpectedly: count=%d want=%d", disp.Count(), beforeDedupe)
 	}
 
-	// Check events.jsonl recorded non-empty dedupe_key for deliv-1.
 	recs, err := store.ReadEventLogs(20)
 	if err != nil || len(recs) == 0 {
 		t.Fatalf("ReadEventLogs: %v (len=%d)", err, len(recs))
 	}
 	foundDedupe := false
 	for _, r := range recs {
-		if strings.Contains(r.DedupeKey, "deliv-1") {
+		if strings.Contains(r.DedupeKey, "deliv-hdr-1") {
 			foundDedupe = true
 			break
 		}
 	}
 	if !foundDedupe {
-		t.Fatalf("expected events.jsonl to record X-GitHub-Delivery dedupe_key containing deliv-1")
+		t.Fatalf("expected events.jsonl to record X-Delivery-ID dedupe_key containing deliv-hdr-1")
 	}
 }
 
@@ -867,21 +752,19 @@ func TestWebhookSingleRuleIsolation(t *testing.T) {
 	})
 
 	prPayload, _ := json.Marshal(map[string]any{
-		"action":     "opened",
-		"sender":     map[string]any{"login": "contributor"},
-		"repository": map[string]any{"full_name": "AcaiHi/waking-agents"},
-		"pull_request": map[string]any{
-			"number":   77,
-			"title":    "Isolated webhook",
-			"html_url": "https://github.com/AcaiHi/waking-agents/pull/77",
+		"event_type": "pr.opened",
+		"actor":      "contributor",
+		"title":      "Isolated webhook",
+		"url":        "https://github.com/AcaiHi/waking-agents/pull/77",
+		"payload": map[string]any{
+			"repository": map[string]any{"full_name": "AcaiHi/waking-agents"},
 		},
 	})
 
 	// Hitting /v1/webhooks/ruleA MUST ONLY trigger ruleA, NEVER ruleB.
 	code, respBytes := postWebhookRequest(t, whAddr, "/v1/webhooks/ruleA", map[string]string{
-		"Authorization":     "Bearer iso-secret-a",
-		"X-GitHub-Event":    "pull_request",
-		"X-GitHub-Delivery": "iso-delivery-1",
+		"Authorization": "Bearer iso-secret-a",
+		"X-Delivery-ID": "iso-delivery-1",
 	}, prPayload)
 	if code != http.StatusOK {
 		t.Fatalf("POST /v1/webhooks/ruleA status=%d body=%s", code, string(respBytes))
@@ -900,17 +783,15 @@ func TestWebhookSingleRuleIsolation(t *testing.T) {
 
 	// Non-matching filter on ruleA returns ignored and does not dispatch to either rule.
 	otherRepoPayload, _ := json.Marshal(map[string]any{
-		"action":     "opened",
-		"repository": map[string]any{"full_name": "AcaiHi/other-repo"},
-		"pull_request": map[string]any{
-			"number": 78,
-			"title":  "Other repo",
+		"event_type": "pr.opened",
+		"title":      "Other repo",
+		"payload": map[string]any{
+			"repository": map[string]any{"full_name": "AcaiHi/other-repo"},
 		},
 	})
 	code, respBytes = postWebhookRequest(t, whAddr, "/v1/webhooks/ruleA", map[string]string{
-		"Authorization":     "Bearer iso-secret-a",
-		"X-GitHub-Event":    "pull_request",
-		"X-GitHub-Delivery": "iso-delivery-2",
+		"Authorization": "Bearer iso-secret-a",
+		"X-Delivery-ID": "iso-delivery-2",
 	}, otherRepoPayload)
 	if code != http.StatusOK {
 		t.Fatalf("non-matching filter status=%d body=%s", code, string(respBytes))
@@ -1036,12 +917,11 @@ func TestWakeAddWebhookCLIValidationAndSanitization(t *testing.T) {
 		<-done
 	}()
 
-	body := []byte(`{"action":"opened","pull_request":{"title":"Zero secret leak"}}`)
+	body := []byte(`{"event_type":"pr.opened","title":"Zero secret leak"}`)
 	code, respBytes := postWebhookRequest(t, whAddr, "/v1/webhooks/r-cli-wh", map[string]string{
 		"Authorization":     "Bearer " + tokVal,
 		"X-Custom-Hook-Sig": computeGitHubHMAC(hmacVal, body),
-		"X-GitHub-Event":    "pull_request",
-		"X-GitHub-Delivery": "cli-deliv-1",
+		"X-Delivery-ID":     "cli-deliv-1",
 	}, body)
 	if code != http.StatusOK {
 		t.Fatalf("POST CLI webhook rule status=%d body=%s", code, string(respBytes))
@@ -1061,132 +941,6 @@ func TestWakeAddWebhookCLIValidationAndSanitization(t *testing.T) {
 	}
 	if strings.Contains(string(eventsBytes), tokVal) || strings.Contains(string(eventsBytes), hmacVal) {
 		t.Fatalf("plaintext webhook secret leaked into events.jsonl")
-	}
-}
-
-func TestDiscordThreadEnvelopeFilterFallbackRegression(t *testing.T) {
-	home := t.TempDir()
-	if err := cmdAdd([]string{
-		"--home", home,
-		"--id", "r-discord-thr-id",
-		"--source", "discord",
-		"--on", "thread.created",
-		"--filter", "channel_id=chan-1,guild_id=guild-1",
-		"--debounce", "0s",
-		"--cooldown", "0s",
-		"--dedupe-window", "0s",
-		"--repeat",
-		"--session", "sess-example",
-		"--prompt", "thread {{event.title}}",
-	}); err != nil {
-		t.Fatalf("cmdAdd discord thread rule: %v", err)
-	}
-
-	store, err := NewStore(home)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	seedNonFSRule(t, store, Rule{
-		ID:           "r-discord-thr-alias",
-		Enabled:      true,
-		Source:       "discord",
-		On:           []string{"thread.created"},
-		Filter:       map[string]string{"channel": "chan-1", "guild": "guild-1"},
-		Debounce:     "0s",
-		Cooldown:     "0s",
-		DedupeWindow: "0s",
-		Once:         false,
-		Prompt:       "alias {{event.title}}",
-	})
-
-	rf, err := store.LoadRules()
-	if err != nil {
-		t.Fatalf("LoadRules: %v", err)
-	}
-	disp := newMockDispatcher()
-	bus := NewEventBus(store, disp, nil)
-	bus.SyncRules(rf.Rules)
-	ctx := context.Background()
-
-	// 1. Envelope carrying only meta.channel / meta.parent_id / meta.guild (no meta.channel_id / meta.guild_id)
-	// must still match a rule configured with --filter channel_id=...,guild_id=...
-	legacyThreadEnv := EventEnvelope{
-		Source:    "discord",
-		EventType: "thread.created",
-		DedupeKey: "discord:thread:thr-legacy",
-		Actor:     "user-42",
-		Title:     "Legacy Thread Meta",
-		Summary:   "Thread \"Legacy Thread Meta\" created in channel chan-1",
-		Meta: map[string]any{
-			"channel":   "chan-1",
-			"parent_id": "chan-1",
-			"guild":     "guild-1",
-			"thread_id": "thr-legacy",
-		},
-	}
-	res := bus.IngestRule(ctx, "r-discord-thr-id", legacyThreadEnv)
-	if res.Status != EventStatusDispatched {
-		t.Fatalf("expected legacy thread meta to match channel_id/guild_id filter, got %+v", res)
-	}
-
-	// 2. Envelope carrying meta.channel_id / meta.guild_id / meta.parent_id must match both channel_id and channel rules.
-	fullThreadEnv := EventEnvelope{
-		Source:    "discord",
-		EventType: "thread.created",
-		DedupeKey: "discord:thread:thr-full",
-		Actor:     "user-42",
-		Title:     "Full Thread Meta",
-		Meta: map[string]any{
-			"channel":    "chan-1",
-			"channel_id": "chan-1",
-			"parent_id":  "chan-1",
-			"guild":      "guild-1",
-			"guild_id":   "guild-1",
-			"thread_id":  "thr-full",
-		},
-	}
-	if resID := bus.IngestRule(ctx, "r-discord-thr-id", fullThreadEnv); resID.Status != EventStatusDispatched {
-		t.Fatalf("expected full thread meta to dispatch on channel_id rule, got %+v", resID)
-	}
-	if resAlias := bus.IngestRule(ctx, "r-discord-thr-alias", fullThreadEnv); resAlias.Status != EventStatusDispatched {
-		t.Fatalf("expected full thread meta to dispatch on channel alias rule, got %+v", resAlias)
-	}
-
-	// 3. Envelope with meta.channel == thread_id and meta.parent_id == chan-1 must still match channel_id=chan-1.
-	parentFallbackEnv := EventEnvelope{
-		Source:    "discord",
-		EventType: "thread.created",
-		Title:     "Parent Fallback Thread",
-		Meta: map[string]any{
-			"channel":   "thr-parent-fb",
-			"parent_id": "chan-1",
-			"guild":     "guild-1",
-		},
-		Payload: json.RawMessage(`{"id":"thr-parent-fb","parent_id":"chan-1","guild_id":"guild-1"}`),
-	}
-	if resParent := bus.IngestRule(ctx, "r-discord-thr-id", parentFallbackEnv); resParent.Status != EventStatusDispatched {
-		t.Fatalf("expected parent_id fallback to match channel_id=chan-1, got %+v", resParent)
-	}
-
-	// 4. Non-matching guild or channel must be ignored.
-	mismatchEnv := EventEnvelope{
-		Source:    "discord",
-		EventType: "thread.created",
-		Title:     "Wrong Channel Thread",
-		Meta: map[string]any{
-			"channel":    "chan-other",
-			"channel_id": "chan-other",
-			"parent_id":  "chan-other",
-			"guild":      "guild-1",
-			"guild_id":   "guild-1",
-		},
-	}
-	if resMiss := bus.IngestRule(ctx, "r-discord-thr-id", mismatchEnv); resMiss.Status != EventStatusIgnored {
-		t.Fatalf("expected ignored for mismatched channel_id, got %+v", resMiss)
-	}
-
-	if disp.Count() != 4 {
-		t.Fatalf("expected 4 total dispatches, got %d", disp.Count())
 	}
 }
 

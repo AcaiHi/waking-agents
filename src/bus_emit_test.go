@@ -231,6 +231,36 @@ func TestV1RulesBackwardCompatibility(t *testing.T) {
 		t.Fatalf("version 0 load failed: %+v (err=%v)", rf0, err)
 	}
 
+	// Legacy v2.0.0 rules containing removed connector fields (secret_env, connector_config) must still load cleanly.
+	v2LegacyPayload := map[string]any{
+		"version": 2,
+		"rules": []map[string]any{
+			{
+				"id":               "r-v2-legacy",
+				"enabled":          true,
+				"source":           "custom",
+				"on":               []string{"build.done"},
+				"debounce":         "0s",
+				"cooldown":         "3s",
+				"dedupe_window":    "60s",
+				"once":             false,
+				"target_mode":      "session",
+				"session_id":       "sess-example",
+				"prompt":           "done {{event.title}}",
+				"secret_env":       "OLD_TOKEN",
+				"connector_config": map[string]any{"poll_interval": "15s"},
+			},
+		},
+	}
+	rawV2Legacy, _ := json.Marshal(v2LegacyPayload)
+	if err := os.WriteFile(store.RulesPath(), rawV2Legacy, 0o644); err != nil {
+		t.Fatalf("write legacy v2 rules.json: %v", err)
+	}
+	rfV2, err := store.LoadRules()
+	if err != nil || rfV2.Version != 2 || len(rfV2.Rules) != 1 || rfV2.Rules[0].EffectiveSource() != "custom" {
+		t.Fatalf("legacy v2.0.0 load failed: %+v (err=%v)", rfV2, err)
+	}
+
 	// Restore v1 rules.json for daemon test.
 	if err := os.WriteFile(store.RulesPath(), rawV1, 0o644); err != nil {
 		t.Fatalf("restore v1 rules.json: %v", err)
@@ -273,9 +303,7 @@ func TestV1RulesBackwardCompatibility(t *testing.T) {
 		func() Rule { x := base; x.On = []string{"pr.*"}; return x }(),
 		func() Rule { x := base; x.Filter = map[string]string{"repo": "AcaiHi/other"}; return x }(),
 		func() Rule { x := base; x.DedupeWindow = "30s"; return x }(),
-		func() Rule { x := base; x.SecretEnv = "GITHUB_TOKEN"; return x }(),
 		func() Rule { x := base; x.Webhook = &WebhookConfig{Enabled: true, TokenEnv: "WH_TOK"}; return x }(),
-		func() Rule { x := base; x.ConnectorConfig = map[string]any{"poll_interval": "15s"}; return x }(),
 	}
 	for i, v := range variants {
 		if ruleConfigFingerprint(v) == fpBase {
@@ -834,7 +862,7 @@ func TestRenderEventPromptVariablesTruncationSanitizationAndSummary(t *testing.T
 	}
 }
 
-func TestSecretEnvValidationAndNoPlaintextSecrets(t *testing.T) {
+func TestWebhookEnvValidationAndNoPlaintextSecrets(t *testing.T) {
 	home := t.TempDir()
 
 	badSecrets := []string{
@@ -859,30 +887,44 @@ func TestSecretEnvValidationAndNoPlaintextSecrets(t *testing.T) {
 	for _, bad := range badSecrets {
 		err := cmdAdd([]string{
 			"--home", home,
-			"--source", "github",
-			"--on", "pr.opened",
-			"--secret-env", bad,
+			"--source", "ci",
+			"--on", "build.done",
+			"--webhook",
+			"--webhook-token-env", bad,
 			"--session", "sess-example",
-			"--prompt", "check pr",
+			"--prompt", "check build",
 		})
 		if err == nil {
-			t.Fatalf("expected --secret-env %q to be rejected", bad)
+			t.Fatalf("expected --webhook-token-env %q to be rejected", bad)
+		}
+		err = cmdAdd([]string{
+			"--home", home,
+			"--source", "ci",
+			"--on", "build.done",
+			"--webhook",
+			"--webhook-hmac-env", bad,
+			"--session", "sess-example",
+			"--prompt", "check build",
+		})
+		if err == nil {
+			t.Fatalf("expected --webhook-hmac-env %q to be rejected", bad)
 		}
 	}
 
 	const secretVal = "ghp_syntheticSecretNeverPersisted12345"
-	t.Setenv("EXAMPLE_CONNECTOR_TOKEN", secretVal)
+	t.Setenv("EXAMPLE_WEBHOOK_TOKEN", secretVal)
 
 	if err := cmdAdd([]string{
 		"--home", home,
 		"--id", "r-sec-ok",
-		"--source", "github",
-		"--on", "pr.opened",
-		"--secret-env", "EXAMPLE_CONNECTOR_TOKEN",
+		"--source", "ci",
+		"--on", "build.done",
+		"--webhook",
+		"--webhook-token-env", "EXAMPLE_WEBHOOK_TOKEN",
 		"--session", "sess-example",
-		"--prompt", "PR {{event.title}}",
+		"--prompt", "Build {{event.title}}",
 	}); err != nil {
-		t.Fatalf("cmdAdd valid --secret-env failed: %v", err)
+		t.Fatalf("cmdAdd valid --webhook-token-env failed: %v", err)
 	}
 
 	disp := newMockDispatcher()
@@ -893,8 +935,8 @@ func TestSecretEnvValidationAndNoPlaintextSecrets(t *testing.T) {
 	}()
 
 	body, _ := json.Marshal(EventEnvelope{
-		Source:    "github",
-		EventType: "pr.opened",
+		Source:    "ci",
+		EventType: "build.done",
 		Title:     "Update docs",
 	})
 	code, resp := postEmitJSON(t, addr, token, body)
@@ -906,7 +948,7 @@ func TestSecretEnvValidationAndNoPlaintextSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read rules.json: %v", err)
 	}
-	if !strings.Contains(string(rulesBytes), "EXAMPLE_CONNECTOR_TOKEN") {
+	if !strings.Contains(string(rulesBytes), "EXAMPLE_WEBHOOK_TOKEN") {
 		t.Fatalf("expected env var name in rules.json")
 	}
 	if strings.Contains(string(rulesBytes), secretVal) {
@@ -1412,5 +1454,91 @@ func TestEventBusIngestRuleIsolationVsIngestBroadcast(t *testing.T) {
 	}
 	if statuses["r-iso-1"] != "deduped" || statuses["r-iso-2"] != "dispatched" {
 		t.Fatalf("expected r-iso-1=deduped and r-iso-2=dispatched (proving per-rule dedupe isolation), got %+v", statuses)
+	}
+}
+
+func TestWakeEmitStdinNDJSONStream(t *testing.T) {
+	home := t.TempDir()
+	disp := newMockDispatcher()
+	store, addr, token, cancel, done := startTestDaemon(t, home, disp)
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	seedNonFSRule(t, store, Rule{
+		ID:           "r-stream",
+		Enabled:      true,
+		Source:       "tangyuan",
+		On:           []string{"rsvp.*"},
+		Debounce:     "0s",
+		Cooldown:     "0s",
+		DedupeWindow: "0s",
+		Once:         false,
+		Prompt:       "stream {{event.type}} | {{event.title}}",
+	})
+	waitForActiveRules(t, addr, token, 1)
+
+	// 1. Mutual exclusion: --stdin cannot be combined with --payload or --payload-file.
+	if err := cmdEmitWithInput([]string{"--home", home, "--stdin", "--payload", "{}"}, strings.NewReader("")); err == nil {
+		t.Fatalf("expected error combining --stdin and --payload")
+	}
+	if err := cmdEmitWithInput([]string{"--home", home, "--stdin", "--payload-file", "-"}, strings.NewReader("")); err == nil {
+		t.Fatalf("expected error combining --stdin and --payload-file")
+	}
+
+	// 2. Multi-line NDJSON stream with blank lines, fallback --source/--type, and explicit fields.
+	streamOK := strings.Join([]string{
+		"",
+		`{"title":"Fallback Alice"}`,
+		`   `,
+		`{"source":"tangyuan","event_type":"rsvp.updated","title":"Explicit Bob","dedupe_key":"k-bob"}`,
+		`{"event_type":"rsvp.canceled","title":"Partial Carol"}`,
+	}, "\n")
+	if err := cmdEmitWithInput([]string{
+		"--home", home,
+		"--stdin",
+		"--source", "tangyuan",
+		"--type", "rsvp.created",
+		"--json",
+	}, strings.NewReader(streamOK)); err != nil {
+		t.Fatalf("cmdEmitWithInput --stdin valid stream failed: %v", err)
+	}
+
+	calls := mockCallsSnapshot(disp)
+	if len(calls) != 3 {
+		t.Fatalf("expected 3 dispatches from valid NDJSON stream, got %d (%+v)", len(calls), calls)
+	}
+	wantSubstrings := []string{
+		"stream rsvp.created | Fallback Alice",
+		"stream rsvp.updated | Explicit Bob",
+		"stream rsvp.canceled | Partial Carol",
+	}
+	for i, want := range wantSubstrings {
+		if !strings.Contains(calls[i].Prompt, want) {
+			t.Fatalf("call[%d] prompt = %q, want substring %q", i, calls[i].Prompt, want)
+		}
+	}
+
+	// 3. Resilient streaming: malformed line mid-stream returns error at EOF,
+	// while valid events before AND after the bad line still dispatch cleanly.
+	streamWithBadLine := strings.Join([]string{
+		`{"source":"tangyuan","event_type":"rsvp.created","title":"Before Bad"}`,
+		`{not-valid-json`,
+		`{"source":"tangyuan","event_type":"rsvp.created","title":"After Bad"}`,
+	}, "\n")
+	if err := cmdEmitWithInput([]string{
+		"--home", home,
+		"--stdin",
+	}, strings.NewReader(streamWithBadLine)); err == nil {
+		t.Fatalf("expected non-nil error at EOF when a line in --stdin stream is malformed JSON")
+	}
+
+	callsAfter := mockCallsSnapshot(disp)
+	if len(callsAfter) != 5 {
+		t.Fatalf("expected valid events before and after malformed line to dispatch (total 5), got %d", len(callsAfter))
+	}
+	if !strings.Contains(callsAfter[3].Prompt, "Before Bad") || !strings.Contains(callsAfter[4].Prompt, "After Bad") {
+		t.Fatalf("unexpected prompts around malformed line: [3]=%q [4]=%q", callsAfter[3].Prompt, callsAfter[4].Prompt)
 	}
 }

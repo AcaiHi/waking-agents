@@ -19,7 +19,7 @@ import (
 
 const defaultIPCListenAddr = "127.0.0.1:0"
 
-// IPCServer serves the loopback-only protected HTTP control plane (/v1/health, /v1/emit, and PR 3 webhooks).
+// IPCServer serves the loopback-only protected HTTP control plane (/v1/health, /v1/emit, and webhooks).
 type IPCServer struct {
 	store        *Store
 	bus          *EventBus
@@ -219,7 +219,6 @@ func (s *IPCServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"ok":           true,
 		"pid":          os.Getpid(),
 		"active_rules": active,
-		"connectors":   0,
 	})
 }
 

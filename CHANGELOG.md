@@ -1,6 +1,23 @@
 # Changelog
 
-本檔案記錄 `waking-agents`（`wake`）從本機檔案事件驅動核心落地、開源工程化演化，到升級為可插拔事件匯流排與 Connector Framework（`v2.0.0`）的完整演進與設計取捨。
+本檔案記錄 `waking-agents`（`wake`）的完整演進與架構取捨。
+
+---
+
+## [Unreleased]
+
+架構收斂（純 Unix 核心簡化重構）：遵循 Unix「只做好一件事」原則，將 `waking-agents` 收斂為平台無關的本機事件喚醒路由器（`fs` ＋ `wake emit` / `--stdin` ＋ 通用 Loopback Webhook），把第三方平台認證與輪詢移交給呼叫端既有工具（`gh`、`gcloud` 或外部腳本）。
+
+### Removed (Breaking)
+- 移除內建多餘的子程序託管與平台專用程式：刪除 `connectors/` Go Module（`wake-source-github`、`wake-source-gcs`、`wake-source-discord`）、`src/supervisor.go` 與 `docs/connector-protocol*.md`。
+- 移除 `wake connectors list|test` 子命令、規則中的 `--secret-env` / `ConnectorConfig` 欄位（舊 `v2.0.0` `rules.json` 載入時安全忽略，維持完全相容）、`/v1/health` 中的 `connectors` 欄位、`src/matcher.go` 的 GCS/Discord 特例分支，以及 `src/webhook.go` 的 `X-GitHub-Event` 專用解析。
+- 精簡 `.github/workflows/ci.yml` 與 `release.yml`，僅測試與發布單一 `wake` 執行檔。
+
+### Added
+- **`wake emit --stdin` NDJSON Pipe 串流模式**：每行讀取一筆 JSON `EventEnvelope` 經共用 `http.Client` 推流至 `/v1/emit`（省略 `source` / `event_type` 時自動繼承 `--source` / `--type` 預設值，支援 `--json` 每筆單行輸出），單行格式錯誤只輸出 stderr 不中斷後續合法事件，於 EOF 回傳非零退出碼。
+- **通用 Webhook `X-Event-Type` 標頭支援**：非 `EventEnvelope` JSON payload 可透過 `X-Event-Type` 指定事件類型（省略時預設為 `webhook.received`），搭配 `X-Delivery-ID` / `X-Request-ID` 去重。
+- **`wake status` 回報活躍 IPC / Webhook 位址**：當 daemon 執行中，JSON 輸出新增 `ipc_addr`（及選填 `webhook_addr`），人類可讀輸出顯示 `IPC address` 與 `Webhook address`。
+- 新增雙語外部 Producer 與 Unix Pipe 實作指南 `docs/producers.md` / `docs/producers.en.md`，並更新 `SKILL.md`、`evals/evals.json` 與純向量 `actflow` 架構圖（0 errors, 0 warnings）。
 
 ---
 

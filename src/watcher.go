@@ -16,58 +16,54 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
-// ruleConfigFingerprint hashes only the fields that affect watcher/bus/connector runtime behavior.
+// ruleConfigFingerprint hashes only the fields that affect watcher/bus/webhook runtime behavior.
 // Runtime metadata updates (triggered_count, last_triggered_at) do not trigger a rebuild.
 func ruleConfigFingerprint(r Rule) string {
 	type fp struct {
-		Enabled         bool              `json:"enabled"`
-		Name            string            `json:"name"`
-		Source          string            `json:"source"`
-		Path            string            `json:"path"`
-		IsFile          bool              `json:"is_file"`
-		Recursive       bool              `json:"recursive"`
-		Events          []string          `json:"events"`
-		Globs           []string          `json:"globs"`
-		Ignores         []string          `json:"ignores"`
-		On              []string          `json:"on"`
-		Filter          map[string]string `json:"filter"`
-		Debounce        string            `json:"debounce"`
-		Cooldown        string            `json:"cooldown"`
-		DedupeWindow    string            `json:"dedupe_window"`
-		Once            bool              `json:"once"`
-		TargetMode      string            `json:"target_mode"`
-		SessionID       string            `json:"session_id"`
-		AsUser          bool              `json:"as_user"`
-		Model           string            `json:"model"`
-		Prompt          string            `json:"prompt"`
-		SecretEnv       string            `json:"secret_env"`
-		Webhook         *WebhookConfig    `json:"webhook,omitempty"`
-		ConnectorConfig map[string]any    `json:"connector_config,omitempty"`
+		Enabled      bool              `json:"enabled"`
+		Name         string            `json:"name"`
+		Source       string            `json:"source"`
+		Path         string            `json:"path"`
+		IsFile       bool              `json:"is_file"`
+		Recursive    bool              `json:"recursive"`
+		Events       []string          `json:"events"`
+		Globs        []string          `json:"globs"`
+		Ignores      []string          `json:"ignores"`
+		On           []string          `json:"on"`
+		Filter       map[string]string `json:"filter"`
+		Debounce     string            `json:"debounce"`
+		Cooldown     string            `json:"cooldown"`
+		DedupeWindow string            `json:"dedupe_window"`
+		Once         bool              `json:"once"`
+		TargetMode   string            `json:"target_mode"`
+		SessionID    string            `json:"session_id"`
+		AsUser       bool              `json:"as_user"`
+		Model        string            `json:"model"`
+		Prompt       string            `json:"prompt"`
+		Webhook      *WebhookConfig    `json:"webhook,omitempty"`
 	}
 	b, _ := json.Marshal(fp{
-		Enabled:         r.Enabled,
-		Name:            r.Name,
-		Source:          r.EffectiveSource(),
-		Path:            r.Path,
-		IsFile:          r.IsFile,
-		Recursive:       r.Recursive,
-		Events:          r.Events,
-		Globs:           r.Globs,
-		Ignores:         r.Ignores,
-		On:              r.On,
-		Filter:          r.Filter,
-		Debounce:        r.Debounce,
-		Cooldown:        r.Cooldown,
-		DedupeWindow:    r.DedupeWindow,
-		Once:            r.Once,
-		TargetMode:      r.TargetMode,
-		SessionID:       r.SessionID,
-		AsUser:          r.AsUser,
-		Model:           r.Model,
-		Prompt:          r.Prompt,
-		SecretEnv:       r.SecretEnv,
-		Webhook:         r.Webhook,
-		ConnectorConfig: r.ConnectorConfig,
+		Enabled:      r.Enabled,
+		Name:         r.Name,
+		Source:       r.EffectiveSource(),
+		Path:         r.Path,
+		IsFile:       r.IsFile,
+		Recursive:    r.Recursive,
+		Events:       r.Events,
+		Globs:        r.Globs,
+		Ignores:      r.Ignores,
+		On:           r.On,
+		Filter:       r.Filter,
+		Debounce:     r.Debounce,
+		Cooldown:     r.Cooldown,
+		DedupeWindow: r.DedupeWindow,
+		Once:         r.Once,
+		TargetMode:   r.TargetMode,
+		SessionID:    r.SessionID,
+		AsUser:       r.AsUser,
+		Model:        r.Model,
+		Prompt:       r.Prompt,
+		Webhook:      r.Webhook,
 	})
 	return string(b)
 }
@@ -317,7 +313,7 @@ func (rw *ruleWatcher) flush() {
 	rw.onTrigger(rw.rule, changes, now)
 }
 
-// Daemon coordinates hot-reloading rules, managing active watchers, EventBus, ConnectorSupervisor, IPC server, and heartbeat.
+// Daemon coordinates hot-reloading rules, managing active watchers, EventBus, IPC/Webhook servers, and heartbeat.
 type Daemon struct {
 	Store        *Store
 	Dispatcher   Dispatcher
@@ -327,7 +323,6 @@ type Daemon struct {
 	Bus          *EventBus
 	IPC          *IPCServer
 	Webhook      *WebhookServer
-	Supervisor   *ConnectorSupervisor
 
 	startedAt time.Time
 	syncMu    sync.Mutex
@@ -350,17 +345,12 @@ func NewDaemon(store *Store, dispatcher Dispatcher, pollInterval time.Duration) 
 		syncCh:       make(chan struct{}, 1),
 	}
 	d.Bus = NewEventBus(store, dispatcher, &d.wg)
-	d.Supervisor = NewConnectorSupervisor(store, d.Bus)
-	d.Supervisor.onRuleError = d.recordRuleError
 	d.Bus.onDispatch = d.handleBusDispatch
 	return d
 }
 
 func (d *Daemon) handleBusDispatch() {
 	d.writeHeartbeat()
-	if d.Supervisor != nil {
-		d.Supervisor.StopCompletedOnce(d.Bus)
-	}
 	if d.syncCh != nil {
 		select {
 		case d.syncCh <- struct{}{}:
@@ -395,9 +385,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.Bus != nil {
 		d.Bus.SetContext(ctx)
 	}
-	if d.Supervisor != nil {
-		d.Supervisor.SetContext(ctx)
-	}
 
 	whAddr := strings.TrimSpace(d.WebhookAddr)
 	if whAddr == "" {
@@ -422,7 +409,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	ipc.SetBeforeIngest(func() {
 		d.syncRules(ctx)
 	})
-	d.registerConnectorRoutes(ipc)
 	if err := ipc.Start(); err != nil {
 		return err
 	}
@@ -520,9 +506,6 @@ func (d *Daemon) syncRules(ctx context.Context) {
 
 	if d.Bus != nil {
 		d.Bus.SyncRules(nonFSRules)
-	}
-	if d.Supervisor != nil {
-		d.Supervisor.Reconcile(ctx, nonFSRules)
 	}
 
 	d.mu.Lock()
@@ -719,9 +702,6 @@ func (d *Daemon) shutdown() {
 
 	for _, rw := range list {
 		rw.stop()
-	}
-	if d.Supervisor != nil {
-		d.Supervisor.Shutdown()
 	}
 	if d.Bus != nil {
 		d.Bus.Shutdown()
