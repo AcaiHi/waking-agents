@@ -251,8 +251,6 @@ func cmdAdd(args []string) error {
 	webhookTokenEnv := fs.String("webhook-token-env", "", "Environment variable name holding inbound webhook Bearer token")
 	webhookHMACEnv := fs.String("webhook-hmac-env", "", "Environment variable name holding inbound webhook HMAC-SHA256 secret")
 	webhookSigHeader := fs.String("webhook-sig-header", "", "HTTP header carrying webhook HMAC signature (default: X-Hub-Signature-256)")
-	var webhookCORSOrigins stringSliceFlag
-	fs.Var(&webhookCORSOrigins, "webhook-cors-origin", "Allowed browser Origin for loopback webhook CORS/PNA (repeatable or comma-separated; explicit scheme://host[:port], no '*')")
 	once := fs.Bool("once", true, "Auto-disable rule after first successful trigger (set --once=false for repeat)")
 	repeat := fs.Bool("repeat", false, "Shorthand for --once=false (keep watching after each trigger)")
 	jsonOut := fs.Bool("json", false, "Print created rule as JSON")
@@ -379,14 +377,14 @@ func cmdAdd(args []string) error {
 		expiresAt = untilTime.Format(time.RFC3339Nano)
 	}
 
-	hasWebhookFlags := *webhookEnabled || visited["webhook-token-env"] || visited["webhook-hmac-env"] || visited["webhook-sig-header"] || visited["webhook-cors-origin"]
+	hasWebhookFlags := *webhookEnabled || visited["webhook-token-env"] || visited["webhook-hmac-env"] || visited["webhook-sig-header"]
 	var webhookCfg *WebhookConfig
 	if hasWebhookFlags {
 		if source == "fs" {
 			return errors.New("--webhook and webhook auth flags are only supported for non-fs sources")
 		}
 		if !*webhookEnabled {
-			return errors.New("--webhook is required when specifying --webhook-token-env, --webhook-hmac-env, --webhook-sig-header, or --webhook-cors-origin")
+			return errors.New("--webhook is required when specifying --webhook-token-env, --webhook-hmac-env, or --webhook-sig-header")
 		}
 		validatedWHTokenEnv := ""
 		if visited["webhook-token-env"] || *webhookTokenEnv != "" {
@@ -411,16 +409,11 @@ func cmdAdd(args []string) error {
 		if strings.ContainsAny(sigHeader, "\r\n") {
 			return errors.New("--webhook-sig-header must not contain CR or LF")
 		}
-		allowedOrigins, err := parseCORSOrigins(webhookCORSOrigins)
-		if err != nil {
-			return fmt.Errorf("invalid --webhook-cors-origin: %w", err)
-		}
 		webhookCfg = &WebhookConfig{
 			Enabled:         true,
 			TokenEnv:        validatedWHTokenEnv,
 			HMACSecretEnv:   validatedWHHMACEnv,
 			SignatureHeader: sigHeader,
-			AllowedOrigins:  allowedOrigins,
 		}
 	}
 
@@ -523,9 +516,6 @@ func cmdAdd(args []string) error {
 			if rule.Webhook.HMACSecretEnv != "" {
 				fmt.Printf("  WHHMAC:    %s (header=%s)\n", rule.Webhook.HMACSecretEnv, nonEmpty(rule.Webhook.SignatureHeader, defaultWebhookSignatureHeader))
 			}
-			if len(rule.Webhook.AllowedOrigins) > 0 {
-				fmt.Printf("  WHCORS:    %s\n", strings.Join(rule.Webhook.AllowedOrigins, ","))
-			}
 		}
 	}
 	if rule.TargetMode == "new_conversation" {
@@ -593,14 +583,12 @@ func cmdList(args []string) error {
 
 	for _, r := range filtered {
 		state := "ACTIVE"
-		if r.IsExpiredAt(now) {
+		if !r.Enabled && r.Once && r.TriggeredCount > 0 && r.LastStatus != "expired" {
+			state = "TRIGGERED"
+		} else if r.IsExpiredAt(now) {
 			state = "EXPIRED"
 		} else if !r.Enabled {
-			if r.Once && r.TriggeredCount > 0 {
-				state = "TRIGGERED"
-			} else {
-				state = "DISABLED"
-			}
+			state = "DISABLED"
 		}
 		label := r.ID
 		if r.Name != "" {
@@ -641,9 +629,6 @@ func cmdList(args []string) error {
 					if r.Webhook.SignatureHeader != "" {
 						whLine += " sig_header=" + r.Webhook.SignatureHeader
 					}
-				}
-				if len(r.Webhook.AllowedOrigins) > 0 {
-					whLine += " cors_origins=" + strings.Join(r.Webhook.AllowedOrigins, ",")
 				}
 				fmt.Println(whLine)
 			}
@@ -738,19 +723,18 @@ func cmdSetEnabled(args []string, enabled bool) error {
 }
 
 func isRulePrunable(r Rule, includeDisabled bool, cutoff time.Time, now time.Time) bool {
-	// Never prune active rules.
-	if r.Enabled {
+	isExpired := r.IsExpiredAt(now)
+	// Never prune active (enabled and non-expired) rules.
+	if r.Enabled && !isExpired {
 		return false
 	}
 	isTriggeredOnce := r.Once && r.TriggeredCount > 0
-	isExpired := r.IsExpiredAt(now)
 	if !includeDisabled && !isTriggeredOnce && !isExpired {
 		return false
 	}
 	if !cutoff.IsZero() {
-		tsStr := nonEmpty(r.LastTriggeredAt, nonEmpty(r.UpdatedAt, nonEmpty(r.ExpiresAt, r.CreatedAt)))
-		ts, err := time.Parse(time.RFC3339Nano, tsStr)
-		if err != nil {
+		ts, ok := rulePruneReferenceTime(r, isExpired)
+		if !ok {
 			return false
 		}
 		if !ts.Before(cutoff) {
@@ -758,6 +742,35 @@ func isRulePrunable(r Rule, includeDisabled bool, cutoff time.Time, now time.Tim
 		}
 	}
 	return true
+}
+
+func rulePruneReferenceTime(r Rule, isExpired bool) (time.Time, bool) {
+	if isExpired {
+		// For expired rules, use the latest timestamp among ExpiresAt, UpdatedAt, and LastTriggeredAt
+		// (falling back to CreatedAt) so recently expired repeat rules are not prematurely pruned by --days N.
+		var latest time.Time
+		for _, raw := range []string{r.ExpiresAt, r.UpdatedAt, r.LastTriggeredAt} {
+			if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw)); err == nil {
+				if latest.IsZero() || t.After(latest) {
+					latest = t
+				}
+			}
+		}
+		if !latest.IsZero() {
+			return latest, true
+		}
+		if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(r.CreatedAt)); err == nil {
+			return t, true
+		}
+		return time.Time{}, false
+	}
+
+	tsStr := nonEmpty(r.LastTriggeredAt, nonEmpty(r.UpdatedAt, r.CreatedAt))
+	ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(tsStr))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return ts, true
 }
 
 func cmdPrune(args []string) error {

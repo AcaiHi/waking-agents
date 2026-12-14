@@ -13,7 +13,7 @@
 
 `waking-agents` 把這塊拼圖補齊，並恪守 Unix 哲學「只做好一件事」：**單一零膨脹 Go 核心（`wake`）＋ 常駐 Sidecar（`Agent Wakeup`）**，專注扮演本機「事件喚醒路由器（Event -> Match / Dedupe / Cooldown -> Wake Agent）」。主程式支援 **本機檔案（`fs`）**、**受保護本機與管線推流（`wake emit` / `wake emit --stdin`）** 與 **Loopback Webhook Gateway** 三種平台無關原語；外部平台（GitHub、GCS、Discord 等）的認證與抓取完全交給現成 CLI（`gh`、`gcloud`）或外部腳本 pipe 進來，絕不在主程式內建第三方客戶端或託管帳密。
 
-**目錄**：[它能幫你做什麼](#它能幫你做什麼) · [三種平台無關事件入口](#三種平台無關事件入口) · [它怎麼運作](#它怎麼運作事件匯流排與安全邊界) · [實戰演化與實測數據](#實戰演化與實測數據) · [進階：自己跑 CLI](#進階自己跑-cli) · [常見問題](#常見問題) · [檔案結構](#檔案結構) · [安裝與升級](#安裝與升級) · [版本演進](CHANGELOG.md)
+**目錄**：[它能幫你做什麼](#它能幫你做什麼) · [三種平台無關事件入口](#三種平台無關事件入口) · [外部事件接入食譜（Cookbook）](docs/producers.md) · [它怎麼運作](#它怎麼運作事件匯流排與安全邊界) · [實戰演化與實測數據](#實戰演化與實測數據) · [進階：自己跑 CLI](#進階自己跑-cli) · [常見問題](#常見問題) · [檔案結構](#檔案結構) · [安裝與升級](#安裝與升級) · [版本演進](CHANGELOG.md)
 
 ---
 
@@ -25,6 +25,7 @@
 | 用現成 CLI 或腳本串接外部世界 | 「用專案自己的 `gcloud` / `gh` 腳本盯著 bucket 或 PR，透過 `wake emit --stdin` 喚醒這個 session」 |
 | 腳本跑完主動推事件叫醒 | 「我設一條 `custom` 規則，訓練腳本跑完透過 `wake emit` 送 `build.done` 就開新對話彙整」 |
 | 接收本機驗證過的 Webhook | 「幫這條規則開一個 Loopback Webhook，強制檢查 Bearer Token 與 HMAC-SHA256 簽章，用 `X-Event-Type` 分類」 |
+| 建立有期限的臨時規則與上線前空跑驗證 | 「開一條只存活 4 小時的 CI 重複規則，先用 `wake emit --dry-run` 確認 filter 與 Prompt 展開無誤，到期自動停用並讓 `prune` 清理」 |
 | 只想臨時等一次、不開常駐 | 「在這個對話背景等 `./outputs` 出現新的 `.csv`，超過 30 分鐘就放棄」 |
 | 盤點狀態、看位址與清理舊規則 | 「執行 `wake status` 看目前 IPC 位址，順便把已觸發完的單次規則 `prune` 清掉」 |
 
@@ -42,7 +43,7 @@
 | **2. 本機 IPC 與 Pipe 推流（`wake emit` / `--stdin`）** | 本機腳本、CI、`gh` / `gcloud` / Python 外部系統管線 | 單筆推流或逐行讀取 NDJSON 串流（單行容錯、2 MiB 緩衝），送往 `POST /v1/emit` | 僅綁定 `127.0.0.1`、`0600` 權限 32-byte `daemon.token` + `daemon.addr` |
 | **3. Loopback Webhook Gateway** | 雲端轉發、Cloud Run 或反向代理送入之即時事件 | 共用 IPC HTTP（或 `--webhook-addr`）開放 `POST /v1/webhooks/{rule_id}` | Fail-closed per-rule Bearer + HMAC-SHA256（`X-Hub-Signature-256`），拒收 `daemon.token` 旁路，支援 `X-Event-Type` |
 
-外部腳本怎麼用 Unix pipe 串接 `gh`、`gcloud`、Python 或 Webhook？完整欄位規格與可直接套用的範例請見 [docs/producers.md](docs/producers.md)（[English](docs/producers.en.md)）。
+> **外部事件接入食譜（Producers Cookbook）**：想知道怎麼用現成 CLI 或極簡腳本串接 **GCS（`gs://`）**、**GitHub**、**Google Drive**、**Discord**、**瀏覽器事件（Native Messaging 與本機 Caddy CORS/PNA 代理）**、通用 Python 與 HMAC Webhook？完整欄位規格、除錯工作流與可直接套用的食譜都在 **[docs/producers.md](docs/producers.md)**（[English](docs/producers.en.md)）。
 
 ---
 
@@ -60,6 +61,7 @@
 
 - **100% 向後相容既有 `rules.json`**：舊版 `v1` 與 `v2.0.0` 規則檔無須遷移即可載入；缺 `source` 視為 `fs`，保留防抖（`1s`）、冷卻暫存不遺失事件（`3s`）、單檔防 atomic-save、Windows `.bat` 直呼 `language_server.exe` 解包與 `agentapi --as-user`/`--title` 互斥契約。
 - **`--on` ＋ `--filter` 與滑動 `dedupe_key` 去重**：`--on` 支援精確比對與字尾萬用字元（如 `order.*`）；`--filter key=val` 採通用 AND 邏輯並支援 `payload.*` / `meta.*` 點分路徑與 JSON 陣列匹配；每條規則擁有獨立滑動去重窗（預設 `60s`、上限 10,000 筆），不同規則互不誤殺。
+- **Rule TTL（`--expires-in` / `--until`）與零副作用空跑診斷（`wake emit --dry-run`）**：支援替 `fs` 與非 `fs` 規則設定到期時間，到期後由 Daemon 自動停用（標記 `[EXPIRED]`、即時釋放 `fsnotify` watcher 並同步心跳 `active_rules`），過期 Webhook 直接回傳 `404`，並可由 `wake prune` 離線或線上安全回收；接入外部 Producer 前可透過 `wake emit --dry-run`（支援 `--stdin`）驗證規則匹配、skip 原因、去重／冷卻狀態與 `{{event.*}}` 展開，嚴格略過 `fs` 規則且不寫快取、不記日誌、不觸發喚醒。
 - **廣播 vs 單規則隔離與失敗回滾**：`wake emit` / `--stdin` 走 `EventBus.Ingest` 廣播匹配規則，而 `/v1/webhooks/{rule_id}` 走 `EventBus.IngestRule` 嚴格僅投遞給目標規則；`--once` 規則若派送失敗會回滾 `inFlightOnce` 並等待 `10s` 後允許重試。
 - **嚴格憑證隔離與 Loopback 預設**：`--webhook-token-env` 與 `--webhook-hmac-env` **只儲存環境變數名稱**，CLI 主動拒絕明文 Token 前綴（如 `ghp_`、`github_pat_`、`sk-`、`xoxb-`）或含 `=`／空白之字串；`rules.json`、`events.jsonl` 與 `daemon.json` 永不落地任何秘密；IPC 與 Webhook 預設僅綁定 `127.0.0.1`，Webhook 採 fail-closed 驗證（環境變數空值直接拒絕 `403`/`503`）。常駐 Sidecar 獨立於終端機 shell，請透過 `sidecar.json` 的 `env` 欄位或作業系統環境變數注入 Webhook 金鑰並重啟 Sidecar。
 - **UTF-8 安全截斷與 Zero Bloat 依賴紀律**：`{{event.*}}` 變數與最終 Prompt 依 Unicode rune 安全截斷（標題/meta 256、摘要 1,000、payload 2,000、總長上限 8,000 runes）。`src/go.mod` 僅直接依賴 `github.com/fsnotify/fsnotify` 與 `golang.org/x/sys`，HTTP 伺服器、HMAC 與 CLI 全以 Go stdlib 實作。
@@ -68,7 +70,7 @@
 
 ## 實戰演化與實測數據
 
-`waking-agents` 從 `v0.1.0` 檔案監聽原型起跑，經 `v1.0.0` / `v1.0.1` 完成開源工程化與契約修復、`v2.0.0` 引入事件匯流排與 Connector Framework（#13），再到 **`v3.0.0` 純 Unix 核心簡化重構**（移除內建多餘的子程序託管與平台專用 Connector、新增 `wake emit --stdin` NDJSON pipe 串流與斷線自癒、通用 Webhook 標頭與嚴格輸入驗證），完整演進與遷移指引見 [CHANGELOG.md](CHANGELOG.md) 與 [evals/eval-record.json](evals/eval-record.json)。
+`waking-agents` 從 `v0.1.0` 檔案監聽原型起跑，經 `v1.0.0` / `v1.0.1` 完成開源工程化與契約修復、`v2.0.0` 引入事件匯流排、`v3.0.0` / `v3.0.1` 收斂為純 Unix 核心並接入 CI 衛生閘道，再到 **`v3.1.0` 新增 Rule TTL（`--expires-in` / `--until`）、零副作用 `wake emit --dry-run` 診斷與完整雙語 Producers Cookbook**（將瀏覽器 CORS/PNA 與第三方接入統一留在核心外圍），完整演進與遷移指引見 [CHANGELOG.md](CHANGELOG.md) 與 [evals/eval-record.json](evals/eval-record.json)。
 
 ### 競態測試與模組覆蓋率（`go test -race -cover`）
 
@@ -76,7 +78,7 @@
 
 | 模組 | 測試內容 | 通過狀態（`-race`） | 語句覆蓋率 |
 |---|---|---|---|
-| `src/`（單一主程式 `wake`） | 40 項頂層測試（v1/v2 相容、EventBus、IPC `--stdin` BOM/自癒串流、Webhook fail-closed 與輸入驗證、防抖冷卻去重、雙鎖輪轉與併發壓力） | PASS | **81.7%** |
+| `src/`（單一主程式 `wake`） | 50 項頂層測試（v1/v2 相容、Rule TTL 線上／離線回收與 `fsnotify` 釋放、`--dry-run` 全分支零副作用、EventBus、IPC `--stdin` BOM/自癒串流、Webhook fail-closed 與輸入驗證、雙鎖輪轉與併發壓力） | PASS | **82.4%** |
 
 ### Go 微基準測試與二進位產物大小
 
@@ -84,10 +86,10 @@
 
 | 基準 / 產物項目 | 測試負載說明 | 實測數值 | 記憶體 / 備註 |
 |---|---|---|---|
-| `BenchmarkMatchRuleEvent` | 多組 glob ＋ 9 組預設 ignore 比對 | **2.64 us/op**（均值） | `144 B/op`（7 allocs） |
-| `BenchmarkRenderPrompt` | 20 筆異動紀錄 ＋ 6 個樣板佔位符展開 | **2.01 us/op**（均值） | `6,192 B/op`（29 allocs） |
-| `BenchmarkStoreLoadRules100` | 讀取並反序列化含 100 條規則之 `rules.json` | **0.87 ms/op**（均值） | `382 KB/op`（3,524 allocs） |
-| `wake`（`-ldflags "-s -w"`） | 單一跨平台執行檔（Windows / Linux / macOS arm64 / macOS amd64） | **7.06 / 6.77 / 6.53 / 6.95 MB** | 僅依賴 `fsnotify` ＋ `x/sys` |
+| `BenchmarkMatchRuleEvent` | 多組 glob ＋ 9 組預設 ignore 比對 | **2.84 us/op**（均值） | `144 B/op`（7 allocs） |
+| `BenchmarkRenderPrompt` | 20 筆異動紀錄 ＋ 6 個樣板佔位符展開 | **2.04 us/op**（均值） | `6,192 B/op`（29 allocs） |
+| `BenchmarkStoreLoadRules100` | 讀取並反序列化含 100 條規則之 `rules.json` | **0.84 ms/op**（均值） | `385 KB/op`（3,524 allocs） |
+| `wake`（`-ldflags "-s -w"`） | 單一跨平台執行檔（Windows / Linux / macOS arm64 / macOS amd64） | **7.10 / 6.81 / 6.58 / 6.99 MB** | 僅依賴 `fsnotify` ＋ `x/sys` |
 
 ---
 
@@ -105,9 +107,11 @@ wake status
 wake add --name "新論文 PDF" --path "./downloads/papers" --glob "*.pdf" \
   --prompt "有新論文存進來了，請摘要以下檔案重點：\n{{events}}"
 
-# 3. 註冊非 fs 規則，並以 wake emit / --stdin 從外部管線推入事件
-wake add --source app --on "order.*" --repeat --cooldown 10s \
+# 3. 註冊帶 TTL 的非 fs 規則，先 --dry-run 驗證再由外部管線推入事件
+wake add --source app --on "order.*" --repeat --cooldown 10s --expires-in 6h \
   --prompt "訂單異動：[{{event.type}}] {{event.title}} | {{event.payload}}"
+
+wake emit --source app --type order.created --title "Dry-run test" --dry-run --json
 
 echo '{"passed":true}' | wake emit --source custom --type build.done \
   --title "Pipeline completed" --dedupe-key "eval-42" --payload-file -
@@ -159,8 +163,8 @@ waking-agents/
 ├── sidecar.example.json       Antigravity Sidecar manifest 範本
 ├── .github/workflows/         CI（Ubuntu + Windows -race）與 4 平台 Release 管線
 ├── docs/
-│   ├── producers.md           外部 Producer 與 Unix Pipe 組合指南（繁體中文）
-│   ├── producers.en.md        External Producers & Unix Pipe Guide（English）
+│   ├── producers.md           外部事件接入食譜 Cookbook（GCS/GitHub/Drive/Discord/Browser）
+│   ├── producers.en.md        External Producers Cookbook（English）
 │   └── diagrams/              由 actflow 編譯之中英文純向量架構流程圖（YAML / SVG / 2x PNG）
 ├── src/                       Go 1.24 單一主程式（僅依賴 fsnotify + golang.org/x/sys）
 │   ├── main.go                CLI 子命令、旗標重排、wake emit / --stdin / status / prune
@@ -173,7 +177,7 @@ waking-agents/
 │   ├── dispatcher.go          agentapi 派送與 Windows .bat 安全解包
 │   ├── sidecar.go             install-sidecar / uninstall-sidecar manifest 管理
 │   ├── pid_{windows,other}.go 跨平台行程存活檢測
-│   ├── *_test.go              40 項頂層測試（-race 81.7% 覆蓋率）與 3 項 Go Benchmarks
+│   ├── *_test.go              50 項頂層測試（-race 82.4% 覆蓋率）與 3 項 Go Benchmarks
 │   └── go.mod
 └── evals/                     評測場景（evals.json）與獨立 Fresh Eval 實測紀錄（eval-record.json）
 ```

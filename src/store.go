@@ -26,11 +26,10 @@ const (
 
 // WebhookConfig defines optional per-rule inbound webhook authentication settings.
 type WebhookConfig struct {
-	Enabled         bool     `json:"enabled"`
-	TokenEnv        string   `json:"token_env,omitempty"`
-	HMACSecretEnv   string   `json:"hmac_secret_env,omitempty"`
-	SignatureHeader string   `json:"signature_header,omitempty"`
-	AllowedOrigins  []string `json:"allowed_origins,omitempty"`
+	Enabled         bool   `json:"enabled"`
+	TokenEnv        string `json:"token_env,omitempty"`
+	HMACSecretEnv   string `json:"hmac_secret_env,omitempty"`
+	SignatureHeader string `json:"signature_header,omitempty"`
 }
 
 // Rule defines one persistent watch or event rule managed by the daemon.
@@ -78,14 +77,24 @@ func (r Rule) EffectiveSource() string {
 	return s
 }
 
-// ExpiresAtTime parses the rule's optional RFC3339 expiration timestamp.
-func (r Rule) ExpiresAtTime() (time.Time, bool) {
+// ParseExpiresAt parses the rule's optional RFC3339 expiration timestamp.
+// It returns (zero, false, nil) when expires_at is empty, or a non-nil error when malformed.
+func (r Rule) ParseExpiresAt() (time.Time, bool, error) {
 	raw := strings.TrimSpace(r.ExpiresAt)
 	if raw == "" {
-		return time.Time{}, false
+		return time.Time{}, false, nil
 	}
 	t, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
+		return time.Time{}, false, fmt.Errorf("invalid expires_at %q: %w", r.ExpiresAt, err)
+	}
+	return t, true, nil
+}
+
+// ExpiresAtTime parses the rule's optional RFC3339 expiration timestamp.
+func (r Rule) ExpiresAtTime() (time.Time, bool) {
+	t, ok, err := r.ParseExpiresAt()
+	if err != nil || !ok {
 		return time.Time{}, false
 	}
 	return t, true

@@ -13,7 +13,7 @@ A fragile background shell `watch` dies on restart and cannot wake another sessi
 
 `waking-agents` follows the Unix philosophy ("do one thing well"): a **single zero-bloat Go binary (`wake`)** paired with a **persistent Antigravity Sidecar (`Agent Wakeup`)**, acting purely as a local event-to-agent wakeup router (`Event -> Match / Dedupe / Cooldown -> Wake Agent`). The core supports **local filesystem watches (`fs`)**, **protected loopback IPC & NDJSON pipe pushes (`wake emit` / `wake emit --stdin`)**, and a **generic Loopback Webhook Gateway**. External authentication and polling stay outside in tools you already have (`gh`, `gcloud`, or short scripts) -- never bundled inside `wake`.
 
-**Contents**: [What It Can Do](#what-it-can-do) · [Three Platform-Agnostic Ingestion Modes](#three-platform-agnostic-ingestion-modes) · [How It Works](#how-it-works) · [Evidence-Driven Evolution & Benchmarks](#evidence-driven-evolution--benchmarks) · [CLI Quick Reference](#cli-quick-reference) · [FAQ](#faq) · [Project Layout](#project-layout) · [Installation & Upgrading](#installation--upgrading) · [Changelog](CHANGELOG.md)
+**Contents**: [What It Can Do](#what-it-can-do) · [Three Platform-Agnostic Ingestion Modes](#three-platform-agnostic-ingestion-modes) · [Producers Cookbook](docs/producers.en.md) · [How It Works](#how-it-works) · [Evidence-Driven Evolution & Benchmarks](#evidence-driven-evolution--benchmarks) · [CLI Quick Reference](#cli-quick-reference) · [FAQ](#faq) · [Project Layout](#project-layout) · [Installation & Upgrading](#installation--upgrading) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -25,6 +25,7 @@ A fragile background shell `watch` dies on restart and cannot wake another sessi
 | Pipe external events via existing CLIs | "Have my `gcloud` or `gh` script pipe updates into `wake emit --stdin` to wake this session." |
 | Push events from scripts/pipelines | "Register a `custom` rule for `build.done` so my training script can wake a fresh session via `wake emit`." |
 | Receive local authenticated webhooks | "Open a loopback webhook enforcing Bearer + HMAC-SHA256 verification with `X-Event-Type` routing." |
+| Time-bounded rules & dry-run debugging | "Create a 4-hour repeat CI rule, test filters and prompt rendering with `wake emit --dry-run`, and auto-expire/prune when done." |
 | One-off wait without Sidecar | "Wait in the background for a `.csv` under `./outputs` with a 30-minute timeout." |
 | Inspect IPC address and clean up rules | "Check `wake status` for the active `ipc_addr`, and prune completed one-shot rules." |
 
@@ -40,7 +41,7 @@ A fragile background shell `watch` dies on restart and cannot wake another sessi
 | **2. Loopback IPC & Pipe (`wake emit` / `--stdin`)** | Local scripts, CI steps, `gh` / `gcloud` / Python pipes | Single push or line-by-line NDJSON stream (`--stdin`, 2 MiB line cap, resilient per-line error reporting) to `POST /v1/emit` | Loopback `127.0.0.1` only, `0600` 32-byte `daemon.token` + `daemon.addr` |
 | **3. Loopback Webhook Gateway** | Local relays, Cloud Run, or reverse proxies forwarding webhooks | Shared IPC HTTP server (or `--webhook-addr`) exposing `POST /v1/webhooks/{rule_id}` | Fail-closed per-rule Bearer + HMAC-SHA256 (`X-Hub-Signature-256`), never accepts `daemon.token`, supports `X-Event-Type` |
 
-See [docs/producers.en.md](docs/producers.en.md) ([繁體中文](docs/producers.md)) for the minimal `EventEnvelope` schema and runnable `gcloud`, `gh`, Python NDJSON, and HMAC webhook examples.
+> **External Producers Cookbook**: Ready-to-run outer-layer recipes for **GCS (`gs://`)**, **GitHub**, **Google Drive**, **Discord**, **Browser Events (Native Messaging & local Caddy CORS/PNA proxy)**, Python NDJSON pipes, and HMAC webhooks -- plus TTL + `--dry-run` debugging -- live in **[docs/producers.en.md](docs/producers.en.md)** ([繁體中文](docs/producers.md)).
 
 ---
 
@@ -58,6 +59,7 @@ Real-world event pipelines fail in predictable ways: editors fire bursts on atom
 
 - **100% Backward Compatibility with Existing `rules.json`**: Existing v1 and v2.0.0 rules load without migration. Missing `source` defaults to `fs`, preserving `1s` debounce, non-dropping `3s` cooldown deferral, atomic-save single-file watching, safe Windows `.bat` unwrapping to `language_server.exe`, and the `agentapi --as-user`/`--title` mutual-exclusion contract.
 - **Generic `--on`, `--filter`, and Per-Rule Sliding `dedupe_key`**: `--on` supports exact event types and suffix wildcards (`order.*`); `--filter key=val` applies generic AND logic across top-level fields, `meta.*`/`payload.*` dot paths, and JSON arrays; `DedupeCache` isolates keys per `(rule_id, dedupe_key)` (`60s` default window, bounded to 10,000 entries).
+- **Rule TTL (`--expires-in` / `--until`) & Zero-Side-Effect `wake emit --dry-run`**: Attach optional expiration timestamps to both `fs` and non-`fs` rules; expired rules auto-disable (`[EXPIRED]`), release `fsnotify` watchers, immediately sync heartbeat `active_rules`, return HTTP `404` on webhooks, and are reclaimable via `wake prune` (online or offline). Use `wake emit --dry-run` (single or `--stdin`) to verify filter matches, skip reasons, dedupe/cooldown state, and rendered prompts without dispatching or mutating state (explicitly skipping `fs` rules).
 - **Broadcast vs Single-Rule Isolation & Once Rollback**: `wake emit` / `--stdin` broadcasts via `EventBus.Ingest`, whereas `/v1/webhooks/{rule_id}` dispatches via `EventBus.IngestRule` strictly to the owning rule. If a `--once` dispatch fails, `inFlightOnce` rolls back with a `10s` retry cooldown.
 - **Credential Isolation & Fail-Closed Loopback**: `--webhook-token-env` and `--webhook-hmac-env` store environment variable **names only** (rejecting known token prefixes such as `ghp_`, `github_pat_`, `sk-`, `xoxb-`, whitespace, or `=`). Neither `rules.json`, `events.jsonl`, nor `daemon.json` ever persists plaintext secrets. Both IPC and Webhook listeners default to `127.0.0.1` and fail closed (`403`/`503`) if configured env vars are empty at runtime. Because the persistent Sidecar runs independently of your interactive shell, inject webhook secret env vars via `sidecar.json`'s `env` block (and restart the Sidecar) or OS-level user/system environment variables.
 - **UTF-8 Rune Safety & Zero Bloat Core**: `{{event.*}}` placeholders and total rendered prompts are truncated safely on UTF-8 rune boundaries (title/meta 256, summary 1,000, payload 2,000, total prompt 8,000 runes). `src/go.mod` depends solely on `github.com/fsnotify/fsnotify` and `golang.org/x/sys`.
@@ -66,7 +68,7 @@ Real-world event pipelines fail in predictable ways: editors fire bursts on atom
 
 ## Evidence-Driven Evolution & Benchmarks
 
-`waking-agents` evolved from `v0.1.0` (filesystem prototype) through `v1.0.0` / `v1.0.1` (sidecar installer, flag reordering, 5 MB rotation, `wake prune`, `agentapi` flag fix) and `v2.0.0` (event bus, Issue `#13`) to the **`v3.0.0` Unix core simplification** (removing bundled platform connectors and process supervision while adding resilient `wake emit --stdin` NDJSON piping with BOM stripping and Sidecar restart self-healing, generic `X-Event-Type` webhook headers with business-field preservation, and strict identifier validation). See [CHANGELOG.md](CHANGELOG.md) and [evals/eval-record.json](evals/eval-record.json) for full history and migration notes.
+`waking-agents` evolved from `v0.1.0` (filesystem prototype) through `v1.0.0` / `v1.0.1` (sidecar installer, flag reordering, 5 MB rotation, `wake prune`, `agentapi` flag fix), `v2.0.0` (event bus), and `v3.0.0` / `v3.0.1` (Unix core simplification and CI hygiene gates) to **`v3.1.0` (Rule TTL `--expires-in`/`--until`, zero-side-effect `wake emit --dry-run` diagnostics, and the expanded bilingual Producers Cookbook keeping browser CORS/PNA and third-party adapters strictly outside the core)**. See [CHANGELOG.md](CHANGELOG.md) and [evals/eval-record.json](evals/eval-record.json) for full history and migration notes.
 
 ### Race-Tested Suite & Statement Coverage (`go test -race -cover`)
 
@@ -74,7 +76,7 @@ All tests run hermetically using `t.TempDir()` and local Mock HTTP servers with 
 
 | Module | Scope | `-race` Status | Statement Coverage |
 |---|---|---|---|
-| `src/` (single `wake` binary) | 40 top-level tests (v1/v2 compat, EventBus, IPC + `--stdin` BOM/self-healing streaming, fail-closed Webhooks & input validation, concurrency) | PASS | **81.7%** |
+| `src/` (single `wake` binary) | 50 top-level tests (v1/v2 compat, Rule TTL online/offline prune & `fsnotify` release, `--dry-run` all branches & zero side effects, EventBus, IPC `--stdin` BOM/self-healing, fail-closed Webhooks, concurrency) | PASS | **82.4%** |
 
 ### Micro-Benchmarks & Binary Footprint
 
@@ -82,10 +84,10 @@ Measured on Intel Core i7-14700F (Windows amd64, Go 1.24). Reproduce via `cd src
 
 | Benchmark / Artifact | Workload | Measured Result | Memory / Notes |
 |---|---|---|---|
-| `BenchmarkMatchRuleEvent` | Multi-glob + 9 default ignore patterns | **2.64 us/op** (avg) | `144 B/op` (7 allocs) |
-| `BenchmarkRenderPrompt` | 20 file changes + 6 template placeholder expansions | **2.01 us/op** (avg) | `6,192 B/op` (29 allocs) |
-| `BenchmarkStoreLoadRules100` | Read and unmarshal `rules.json` with 100 rules | **0.87 ms/op** (avg) | `382 KB/op` (3,524 allocs) |
-| `wake` (`-ldflags "-s -w"`) | Single cross-platform binary (Windows / Linux / macOS arm64 / macOS amd64) | **7.06 / 6.77 / 6.53 / 6.95 MB** | Only `fsnotify` + `x/sys` dependencies |
+| `BenchmarkMatchRuleEvent` | Multi-glob + 9 default ignore patterns | **2.84 us/op** (avg) | `144 B/op` (7 allocs) |
+| `BenchmarkRenderPrompt` | 20 file changes + 6 template placeholder expansions | **2.04 us/op** (avg) | `6,192 B/op` (29 allocs) |
+| `BenchmarkStoreLoadRules100` | Read and unmarshal `rules.json` with 100 rules | **0.84 ms/op** (avg) | `385 KB/op` (3,524 allocs) |
+| `wake` (`-ldflags "-s -w"`) | Single cross-platform binary (Windows / Linux / macOS arm64 / macOS amd64) | **7.10 / 6.81 / 6.58 / 6.99 MB** | Only `fsnotify` + `x/sys` dependencies |
 
 ---
 
@@ -103,9 +105,11 @@ wake status
 wake add --name "New Paper PDF" --path "./downloads/papers" --glob "*.pdf" \
   --prompt "New PDF arrived. Please summarize:\n{{events}}"
 
-# 3. Non-fs rule + single or NDJSON piped pushes via wake emit
-wake add --source app --on "order.*" --repeat --cooldown 10s \
+# 3. Non-fs rule with TTL + dry-run verification + single/NDJSON pushes via wake emit
+wake add --source app --on "order.*" --repeat --cooldown 10s --expires-in 6h \
   --prompt "Order update: [{{event.type}}] {{event.title}} | {{event.payload}}"
+
+wake emit --source app --type order.created --title "Dry-run test" --dry-run --json
 
 echo '{"step":"eval","passed":true}' | wake emit --source custom --type build.done \
   --title "Pipeline completed" --dedupe-key "eval-42" --payload-file -
@@ -157,8 +161,8 @@ waking-agents/
 ├── sidecar.example.json       Sample Antigravity Sidecar manifest
 ├── .github/workflows/         CI (Ubuntu + Windows -race) & 4-target Release pipeline
 ├── docs/
-│   ├── producers.md           External Producers & Unix Pipe Guide (zh-TW)
-│   ├── producers.en.md        External Producers & Unix Pipe Guide (en)
+│   ├── producers.md           External Producers Cookbook (zh-TW: GCS/GitHub/Drive/Discord/Browser)
+│   ├── producers.en.md        External Producers Cookbook (en)
 │   └── diagrams/              Bilingual UML diagrams compiled via actflow (YAML / SVG / 2x PNG)
 ├── src/                       Go 1.24 single core (depends only on fsnotify + golang.org/x/sys)
 │   ├── main.go                CLI subcommands, flag reordering, emit / --stdin / status / prune
@@ -171,7 +175,7 @@ waking-agents/
 │   ├── dispatcher.go          agentapi invocation & Windows .bat safe unwrapping
 │   ├── sidecar.go             install-sidecar / uninstall-sidecar manifest management
 │   ├── pid_{windows,other}.go Cross-platform PID liveness checks
-│   ├── *_test.go              40 top-level tests (-race 81.7% coverage) & 3 Go benchmarks
+│   ├── *_test.go              50 top-level tests (-race 82.4% coverage) & 3 Go benchmarks
 │   └── go.mod
 └── evals/                     Eval scenarios (evals.json) & Fresh Eval evidence (eval-record.json)
 ```

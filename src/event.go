@@ -514,7 +514,7 @@ func (b *EventBus) IngestRule(ctx context.Context, ruleID string, env EventEnvel
 	return b.ingestIntoState(ctx, st, env)
 }
 
-// DryRun evaluates env against all same-source rules without mutating bus state, writing logs, or dispatching.
+// DryRun evaluates env against all same-source non-fs rules without mutating bus state, writing logs, or dispatching.
 func (b *EventBus) DryRun(env EventEnvelope) IngestResponse {
 	if err := env.Normalize(); err != nil {
 		return IngestResponse{
@@ -523,6 +523,13 @@ func (b *EventBus) DryRun(env EventEnvelope) IngestResponse {
 			Results: []IngestResult{{Status: EventStatusError, Error: err.Error()}},
 		}
 	}
+
+	b.mu.Lock()
+	if b.stopped {
+		b.mu.Unlock()
+		return IngestResponse{EventID: env.ID, DryRun: true, Results: []IngestResult{}}
+	}
+	b.mu.Unlock()
 
 	now := time.Now()
 	var allRules []Rule
@@ -533,6 +540,10 @@ func (b *EventBus) DryRun(env EventEnvelope) IngestResponse {
 	}
 	if allRules == nil {
 		b.mu.Lock()
+		if b.stopped {
+			b.mu.Unlock()
+			return IngestResponse{EventID: env.ID, DryRun: true, Results: []IngestResult{}}
+		}
 		for _, st := range b.states {
 			st.mu.Lock()
 			allRules = append(allRules, st.rule)
@@ -549,15 +560,15 @@ func (b *EventBus) DryRun(env EventEnvelope) IngestResponse {
 	skipped := make([]IngestResult, 0)
 
 	for _, r := range allRules {
-		if r.EffectiveSource() != env.Source {
+		if r.EffectiveSource() == "fs" || r.EffectiveSource() != env.Source {
 			continue
 		}
 		if !r.Enabled {
 			reason := "rule is disabled"
-			if r.IsExpiredAt(now) {
-				reason = fmt.Sprintf("rule expired at %s", r.ExpiresAt)
-			} else if r.Once && r.TriggeredCount > 0 {
+			if r.Once && r.TriggeredCount > 0 && r.LastStatus != "expired" {
 				reason = "one-shot rule already completed"
+			} else if r.IsExpiredAt(now) {
+				reason = fmt.Sprintf("rule expired at %s", r.ExpiresAt)
 			}
 			skipped = append(skipped, IngestResult{
 				RuleID:     r.ID,
@@ -607,14 +618,19 @@ func (b *EventBus) DryRun(env EventEnvelope) IngestResponse {
 			continue
 		}
 
-		var inFlightOnce, onceCompleted bool
+		var inFlightOnce, onceCompleted, stateStopped bool
 		var cooldownUntil time.Time
 		b.mu.Lock()
+		if b.stopped {
+			b.mu.Unlock()
+			return IngestResponse{EventID: env.ID, DryRun: true, Results: []IngestResult{}}
+		}
 		st, hasState := b.states[r.ID]
 		if hasState {
 			st.mu.Lock()
 			inFlightOnce = st.inFlightOnce
 			onceCompleted = st.onceCompleted
+			stateStopped = st.stopped
 			cooldownUntil = st.cooldownUntil
 			st.mu.Unlock()
 		}
@@ -628,6 +644,17 @@ func (b *EventBus) DryRun(env EventEnvelope) IngestResponse {
 				TargetMode: r.TargetMode,
 				SessionID:  r.SessionID,
 				Reason:     "one-shot rule already completed",
+			})
+			continue
+		}
+		if stateStopped {
+			skipped = append(skipped, IngestResult{
+				RuleID:     r.ID,
+				RuleName:   r.Name,
+				Status:     EventStatusSkipped,
+				TargetMode: r.TargetMode,
+				SessionID:  r.SessionID,
+				Reason:     "rule runtime state is stopped",
 			})
 			continue
 		}
@@ -934,10 +961,13 @@ func (b *EventBus) dispatchBatch(ctx context.Context, rule Rule, st *ruleBusStat
 			for i := range rf.Rules {
 				if rf.Rules[i].ID == rule.ID {
 					preTriggeredCount = rf.Rules[i].TriggeredCount
+					alreadyExpired := !rf.Rules[i].Enabled && rf.Rules[i].LastStatus == "expired"
 					rf.Rules[i].TriggeredCount++
 					rf.Rules[i].LastTriggeredAt = at.Format(time.RFC3339)
 					rf.Rules[i].UpdatedAt = time.Now().Format(time.RFC3339)
-					rf.Rules[i].LastStatus = rec.Status
+					if !alreadyExpired {
+						rf.Rules[i].LastStatus = rec.Status
+					}
 					rf.Rules[i].LastError = rec.Error
 					if err == nil && rf.Rules[i].Once {
 						rf.Rules[i].Enabled = false

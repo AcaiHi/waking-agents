@@ -13,7 +13,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -167,127 +166,8 @@ func extractWebhookRuleID(urlPath string) (string, bool) {
 	return rest, true
 }
 
-func validateAndNormalizeOrigin(raw string) (string, error) {
-	if hasControlChars(raw) {
-		return "", errors.New("invalid CORS origin: must not contain control characters or newlines")
-	}
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", errors.New("CORS origin cannot be empty")
-	}
-	if s == "*" || strings.EqualFold(s, "null") {
-		return "", fmt.Errorf("invalid CORS origin %q: wildcard '*' and 'null' origins are not allowed; specify explicit scheme://host[:port]", raw)
-	}
-	if strings.ContainsAny(s, " \t\r\n") {
-		return "", fmt.Errorf("invalid CORS origin %q: must not contain whitespace", raw)
-	}
-	u, err := url.Parse(s)
-	if err != nil {
-		return "", fmt.Errorf("invalid CORS origin %q: %w", raw, err)
-	}
-	scheme := strings.ToLower(u.Scheme)
-	switch scheme {
-	case "http", "https", "chrome-extension", "moz-extension":
-	default:
-		return "", fmt.Errorf("invalid CORS origin %q: scheme must be http, https, chrome-extension, or moz-extension", raw)
-	}
-	if u.User != nil {
-		return "", fmt.Errorf("invalid CORS origin %q: userinfo is not allowed", raw)
-	}
-	if strings.TrimSpace(u.Host) == "" {
-		return "", fmt.Errorf("invalid CORS origin %q: host is required", raw)
-	}
-	if u.RawQuery != "" || u.Fragment != "" {
-		return "", fmt.Errorf("invalid CORS origin %q: query and fragment are not allowed", raw)
-	}
-	if u.Path != "" && u.Path != "/" {
-		return "", fmt.Errorf("invalid CORS origin %q: path is not allowed (specify origin only, e.g. https://example.com)", raw)
-	}
-	return scheme + "://" + strings.ToLower(u.Host), nil
-}
-
-func parseCORSOrigins(inputs []string) ([]string, error) {
-	if len(inputs) == 0 {
-		return nil, nil
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, raw := range inputs {
-		for _, part := range parseCSV(raw) {
-			norm, err := validateAndNormalizeOrigin(part)
-			if err != nil {
-				return nil, err
-			}
-			if !seen[norm] {
-				seen[norm] = true
-				out = append(out, norm)
-			}
-		}
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
-}
-
-func matchAllowedOrigin(originHeader string, allowed []string) (string, bool) {
-	if len(allowed) == 0 || strings.TrimSpace(originHeader) == "" {
-		return "", false
-	}
-	normReq, err := validateAndNormalizeOrigin(originHeader)
-	if err != nil {
-		return "", false
-	}
-	for _, candidate := range allowed {
-		normAllowed, err := validateAndNormalizeOrigin(candidate)
-		if err == nil && normReq == normAllowed {
-			return normAllowed, true
-		}
-	}
-	return "", false
-}
-
-func webhookAllowedHeaders(cfg *WebhookConfig) string {
-	base := []string{
-		"Authorization",
-		"Content-Type",
-		"X-Event-Type",
-		"X-Delivery-ID",
-		"X-Request-ID",
-	}
-	sigHeader := defaultWebhookSignatureHeader
-	if cfg != nil && strings.TrimSpace(cfg.SignatureHeader) != "" {
-		sigHeader = strings.TrimSpace(cfg.SignatureHeader)
-	}
-	seen := map[string]bool{}
-	for _, h := range base {
-		seen[strings.ToLower(h)] = true
-	}
-	if !seen[strings.ToLower(sigHeader)] {
-		base = append(base, sigHeader)
-	}
-	return strings.Join(base, ", ")
-}
-
-func applyWebhookCORSHeaders(w http.ResponseWriter, r *http.Request, matchedOrigin string, cfg *WebhookConfig, isPreflight bool) {
-	if isPreflight {
-		w.Header().Set("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network")
-	} else {
-		w.Header().Add("Vary", "Origin")
-	}
-	w.Header().Set("Access-Control-Allow-Origin", matchedOrigin)
-	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Access-Control-Request-Private-Network")), "true") {
-		w.Header().Set("Access-Control-Allow-Private-Network", "true")
-	}
-	if isPreflight {
-		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", webhookAllowedHeaders(cfg))
-		w.Header().Set("Access-Control-Max-Age", "600")
-	}
-}
-
 func handleWebhookRequest(w http.ResponseWriter, r *http.Request, store *Store, bus *EventBus, beforeIngest func()) {
-	if r.Method != http.MethodPost && r.Method != http.MethodOptions {
+	if r.Method != http.MethodPost {
 		writeJSONResponse(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
@@ -295,29 +175,6 @@ func handleWebhookRequest(w http.ResponseWriter, r *http.Request, store *Store, 
 	ruleID, ok := extractWebhookRuleID(r.URL.Path)
 	if !ok {
 		writeJSONResponse(w, http.StatusNotFound, map[string]string{"error": "webhook rule not found"})
-		return
-	}
-
-	if r.Method == http.MethodOptions {
-		if beforeIngest != nil {
-			beforeIngest()
-		}
-		rule, found := lookupWebhookRule(store, bus, ruleID)
-		if !found {
-			writeJSONResponse(w, http.StatusNotFound, map[string]string{"error": "webhook rule not found or disabled"})
-			return
-		}
-		if rule.Webhook == nil || len(rule.Webhook.AllowedOrigins) == 0 {
-			writeJSONResponse(w, http.StatusForbidden, map[string]string{"error": "CORS is not enabled for this webhook rule"})
-			return
-		}
-		matchedOrigin, allowed := matchAllowedOrigin(r.Header.Get("Origin"), rule.Webhook.AllowedOrigins)
-		if !allowed {
-			writeJSONResponse(w, http.StatusForbidden, map[string]string{"error": "origin not allowed by webhook CORS policy"})
-			return
-		}
-		applyWebhookCORSHeaders(w, r, matchedOrigin, rule.Webhook, true)
-		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
@@ -342,15 +199,6 @@ func handleWebhookRequest(w http.ResponseWriter, r *http.Request, store *Store, 
 	if !found {
 		writeJSONResponse(w, http.StatusNotFound, map[string]string{"error": "webhook rule not found or disabled"})
 		return
-	}
-
-	if reqOrigin := r.Header.Get("Origin"); strings.TrimSpace(reqOrigin) != "" && rule.Webhook != nil && len(rule.Webhook.AllowedOrigins) > 0 {
-		matchedOrigin, allowed := matchAllowedOrigin(reqOrigin, rule.Webhook.AllowedOrigins)
-		if !allowed {
-			writeJSONResponse(w, http.StatusForbidden, map[string]string{"error": "origin not allowed by webhook CORS policy"})
-			return
-		}
-		applyWebhookCORSHeaders(w, r, matchedOrigin, rule.Webhook, false)
 	}
 
 	if errStatus, errMsg := verifyWebhookAuth(r, body, rule.Webhook); errStatus != 0 {

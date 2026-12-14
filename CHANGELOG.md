@@ -4,6 +4,25 @@
 
 ---
 
+## [3.1.0] - 2026-12-14
+
+在嚴守純 Unix 路由器精簡邊界的前提下，新增 **Rule TTL（`--expires-in` / `--until`）** 與零副作用 **`wake emit --dry-run`** 診斷原語，並將雙語 `docs/producers*.md` 升級為完整的 **外部事件接入食譜（Producers Cookbook）**（#25、#27）。原提案中內建瀏覽器 CORS / Chrome Private Network Access (PNA) 經獨立架構審查後刻意收斂至外圍 Cookbook（Browser Extension Native Messaging 與本機 Caddy 反向代理），不讓核心路由器沾染瀏覽器跨來源協定與前端 Secret 曝露風險。
+
+### Added
+- **Rule TTL（`--expires-in` / `--until`）**：
+  - `Rule` 新增選填 `expires_at`（`omitempty`，保留次秒精度 RFC3339Nano），與既有 `v1`／`v2`／`v3` `rules.json` 100% 向後相容；`wake add` 新增互斥旗標 `--expires-in <duration>` 與 `--until <RFC3339>`。
+  - Daemon `syncRules`、`EventBus`、`fs` watcher 與 Loopback Webhook 自動停用／忽略過期規則：標記 `enabled=false`、`last_status="expired"`、立即釋放 `fsnotify` watcher 並呼叫 `writeHeartbeat()` 同步最新 `active_rules`；過期 Webhook 回傳 HTTP `404`；若進行中派送回寫時規則已被標記過期，保留 `last_status="expired"` 不蓋回 `"ok"`；若 `rules.json` 含無法解析的 `expires_at`，於 `syncRules` 輸出明確 `warn:`（不洗版）。
+  - `wake list` 顯示 `[EXPIRED]`（已完成的一次性規則即使過期仍維持顯示 `[TRIGGERED]`）、`wake enable` 拒絕重新啟用已過期規則並提示重建、`wake status` 排除已過期規則計數、`wake prune` 支援於 Daemon 線上或離線狀態安全回收過期規則，且 `--days N` 對過期規則取 `ExpiresAt`／`UpdatedAt`／`LastTriggeredAt` 較晚者為基準避免誤刪剛過期的重複規則。
+- **零副作用空跑診斷（`wake emit --dry-run`）**：
+  - `wake emit`（單筆與 `--stdin` NDJSON）新增 `--dry-run` 旗標，後端由 `POST /v1/emit?dry_run=1` 與 `EventBus.DryRun` 提供完整匹配評估、未命中診斷原因（`ExplainEventMatch`）、去重／冷卻／防抖／in-flight 狀態檢查與 `{{event.*}}` 樣板展開，完全不寫入 `DedupeCache`、`events.jsonl` 也不派送喚醒訊息。
+  - 明確略過 `fs` 規則（`wake emit --source fs --dry-run` 回傳 0 匹配不誤報）並檢查 `b.stopped` 與 `st.stopped` 狀態。
+- **雙語外部事件接入食譜（Producers Cookbook）**：
+  - 升級 `docs/producers.md` 與 `docs/producers.en.md`，涵蓋速查索引、Rule TTL ＋ `--dry-run` 除錯工作流、CLI/Cron 推流、GCS（`gcloud`）、GitHub（`gh`）、Google Drive（`rclone` 游標輪詢／Apps Script）、Discord（極簡 `discord.py` ＋ `author.bot` 護欄）、通用 Python、Loopback HMAC Webhook，以及瀏覽器外圍接入雙食譜（Recipe A：Browser Extension Native Messaging 零 Secret 曝露；Recipe B：本機 Caddy 反向代理處理 CORS/PNA，明列切勿於公開網頁前端內嵌密鑰之安全紅線）。
+- **完整邊界測試與 Fresh Eval（`EV-12`）**：
+  - 新增 `src/ttl_dryrun_test.go`（涵蓋 `fs` TTL watcher 釋放、離線 `prune` 與 `--days` 基準、`--once` 完成後過期維持 `TRIGGERED`、進行中派送保留 `expired`、非法 `expires_at` 告警、`--dry-run` 全狀態分支與零副作用、過期 Webhook 回 `404` 與核心 `OPTIONS` 回 `405`），頂層 `-race` 測試擴充至 **50 項**、語句覆蓋率提升至 **82.4%**；同步更新 `evals/evals.json` 與 `evals/eval-record.json`。
+
+---
+
 ## [3.0.1] - 2026-12-14
 
 接入 `AcaiHi/skill-ci` 衛生閘道並移除本機專屬路徑假設（#23）。

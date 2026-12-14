@@ -293,5 +293,33 @@
     },
     "verdict": "ship",
     "rationale": "Validates the v3.0.0 Unix-core simplification, input hardening, BOM/restart-resilient NDJSON piping, and webhook business-field preservation under independent context-free execution."
+  },
+  {
+    "id": "EV-12",
+    "hypothesis_id": "W12",
+    "change_type": "extract",
+    "eval_method": "baseline_vs_treatment",
+    "target": "src/store.go, src/event.go, src/watcher.go, src/webhook.go, src/main.go, src/matcher.go, src/ttl_dryrun_test.go, docs/producers*.md",
+    "scenario": "Context-free Fresh Eval of v3.1.0 Rule TTL (`--expires-in`/`--until`), zero-side-effect `wake emit --dry-run`, offline/online `wake prune`, and core scope discipline (browser CORS/PNA kept strictly outside the core in the Producers Cookbook).",
+    "edge_case": true,
+    "assertions": [
+      "`wake --version` prints `wake v3.1.0` and removed flag `--webhook-cors-origin` exits non-zero (`flag provided but not defined`)",
+      "Short-lived `--expires-in 1s` rules (both non-fs and `fs`) dispatch before expiry, then auto-disable to `enabled=false` / `last_status=\"expired\"`, render `[EXPIRED]` in `wake list --all`, reject `wake enable`, release `fsnotify` watchers (`watched_dirs=0`), and immediately refresh heartbeat `active_rules`",
+      "Offline `wake prune --json` (daemon stopped) reclaims expired rules even when `enabled=true` on disk while strictly preserving active rules",
+      "`wake emit --source fs --type file.created --dry-run --json` returns `matched_rules=0` (never false-positive matching `fs` rules); non-fs single and `--stdin` `--dry-run` report `would_dispatch` with `rendered_prompt` and `skipped` mismatch reasons with 0 mock dispatches, 0 event log writes, and untouched `DedupeCache`",
+      "Core webhook returns HTTP 404 on expired rules, HTTP 405 with zero `Access-Control-*` headers on `OPTIONS`, and HTTP 200 on valid active `POST`; `skill-lint check . --profile oss-skill --git-log --strict`, `go vet ./...`, and `go test -race -count=1 -cover ./...` all pass with 0 errors"
+    ],
+    "baseline_result": {
+      "status": "fail",
+      "steps": 1,
+      "notes": "Baseline v3.0.1 had no `--expires-in`/`--until` Rule TTL, no `wake emit --dry-run` diagnostic path, and `docs/producers*.md` lacked Google Drive, Discord, and outer browser bridge recipes."
+    },
+    "candidate_result": {
+      "status": "pass",
+      "steps": 4,
+      "notes": "Independent context-free Fresh Eval helper (`wake-v31-eval`) compiled `wake.exe` (`v3.1.0`) in an isolated temp dir against a mock `agentapi.exe` and passed 4/4 live E2E scenarios: (1) `wake --version` -> `wake v3.1.0` (exit 0), `wake add --webhook-cors-origin ...` -> exit 1 (`flag provided but not defined`); (2) `--expires-in 1s` non-fs rule dispatched before expiry (`mock 0->1`), auto-disabled to `enabled=false`/`last_status=\"expired\"`, displayed `[EXPIRED]`, rejected `wake enable` (exit 1), and returned `matched_rules=0` afterward; `--expires-in 1s` `fs` rule released its watcher (`watched_dirs` `1->0`, `active_rules` `1->0`); offline `wake prune --json` reclaimed 4 expired rules including `enabled=true` `ttl-offline-expired` while keeping all 5 active rules intact; (3) `--source fs --dry-run` returned `matched_rules=0` with 0 side effects; `--source ci --dry-run` returned `would_dispatch` + `rendered_prompt` + `skipped` (`filter pipeline=\"99\" did not match`) with 0 mock calls and 0 event logs, followed by live `wake emit` with the same `dedupe_key` (`eval-k1`) succeeding (`dispatched`, `mock 1->2`, proving untouched `DedupeCache`), plus `--stdin --dry-run` with 0 side effects; (4) webhook returned HTTP 404 for expired rule, HTTP 405 with 0 `Access-Control-*` headers for `OPTIONS`, and HTTP 200 for valid active `POST`. Full suite passed `go vet ./...` and `go test -race -count=1 -cover ./...` (50 top-level tests, 82.4% statement coverage), benchmarks showed 0 regression (`BenchmarkMatchRuleEvent` 2.84 us/op, `BenchmarkRenderPrompt` 2.04 us/op, `BenchmarkStoreLoadRules100` 0.84 ms/op), and `skill-lint check . --profile oss-skill --git-log --strict` passed with 0 errors and 0 warnings."
+    },
+    "verdict": "ship",
+    "rationale": "Confirms Rule TTL auto-expiration/offline pruning, zero-side-effect dry-run diagnostics (including fs exclusion), and strict Unix-core boundary enforcement (zero browser CORS/PNA bloat) under independent context-free verification."
   }
 ]
