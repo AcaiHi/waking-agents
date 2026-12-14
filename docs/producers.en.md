@@ -55,13 +55,34 @@ Pipe newline-delimited JSON objects into `wake emit --stdin`. Lines omitting `so
 ### Example A: Poll GCS with Your Existing `gcloud` Login (Zero Custom OAuth)
 
 ```bash
+# 1. Register rule
 wake add --source gcs --on object.updated --filter bucket=my-bucket --repeat \
   --prompt "GCS updated: {{event.title}} (gen={{event.meta.generation}})"
 
+# 2a. Bash / macOS / Linux (with jq)
 gcloud storage objects list gs://my-bucket/submissions.json --format=json \
   | jq -c '.[] | {dedupe_key: ("gcs:" + .name + ":" + (.generation|tostring)), title: .name, meta: {bucket: .bucket, generation: (.generation|tostring)}, payload: .}' \
   | wake emit --stdin --source gcs --type object.updated
 ```
+
+On Windows PowerShell (zero external dependencies, no `jq` required):
+
+```powershell
+# 2b. Native Windows PowerShell (no jq required)
+gcloud storage objects describe gs://my-bucket/submissions.json --format="json(name,bucket,generation,metageneration,size)" |
+  ConvertFrom-Json |
+  ForEach-Object {
+    [ordered]@{
+      dedupe_key = "gcs:$($_.bucket)/$($_.name):$($_.generation):$($_.metageneration)"
+      title      = "gs://$($_.bucket)/$($_.name)"
+      meta       = @{ bucket = $_.bucket; generation = "$($_.generation)"; size = "$($_.size)" }
+      payload    = $_
+    } | ConvertTo-Json -Compress -Depth 6
+  } |
+  & $WAKE emit --stdin --source gcs --type object.updated
+```
+
+> **Stateless vs. Stateful Polling Boundary**: `--dedupe-window` is kept in daemon memory to suppress short-term bursts and retries (it resets when the daemon restarts). For long-running periodic pollers, persist your last-seen `generation` or cursor on the caller side and pipe to `wake emit` only when state actually changes.
 
 ### Example B: Pipe GitHub PRs via Your Existing `gh` Session
 

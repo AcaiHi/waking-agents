@@ -54,18 +54,37 @@ echo '{"passed":true,"duration_sec":42}' | wake emit \
 
 ### 範例 A：用既有 `gcloud` 監看 GCS Bucket 物件異動（零額外 OAuth 程式碼）
 
-本機已經登入 `gcloud` 的專案，不需要把過期 token 塞進 Sidecar，直接讓專案自己的小迴圈定時比對 `generation`：
+本機已經登入 `gcloud` 的專案，不需要把過期 token 塞進 Sidecar，直接讓專案自己的小迴圈定時查詢並 pipe 給 `wake emit --stdin`：
 
 ```bash
 # 1. 註冊規則
 wake add --source gcs --on object.updated --filter bucket=my-bucket --repeat \
   --prompt "GCS 檔案已更新：{{event.title}} (gen={{event.meta.generation}})"
 
-# 2. 專案腳本使用現成 gcloud 查詢，吐出 NDJSON 給 wake emit --stdin
+# 2a. Bash / macOS / Linux（使用 jq）
 gcloud storage objects list gs://my-bucket/submissions.json --format=json \
   | jq -c '.[] | {dedupe_key: ("gcs:" + .name + ":" + (.generation|tostring)), title: .name, meta: {bucket: .bucket, generation: (.generation|tostring)}, payload: .}' \
   | wake emit --stdin --source gcs --type object.updated
 ```
+
+Windows PowerShell 免裝 `jq` 可直接用內建物件管線轉換：
+
+```powershell
+# 2b. Windows PowerShell 原生寫法（無需 jq）
+gcloud storage objects describe gs://my-bucket/submissions.json --format="json(name,bucket,generation,metageneration,size)" |
+  ConvertFrom-Json |
+  ForEach-Object {
+    [ordered]@{
+      dedupe_key = "gcs:$($_.bucket)/$($_.name):$($_.generation):$($_.metageneration)"
+      title      = "gs://$($_.bucket)/$($_.name)"
+      meta       = @{ bucket = $_.bucket; generation = "$($_.generation)"; size = "$($_.size)" }
+      payload    = $_
+    } | ConvertTo-Json -Compress -Depth 6
+  } |
+  & $WAKE emit --stdin --source gcs --type object.updated
+```
+
+> **長跑輪詢的分工界線（無狀態去重 vs 有狀態游標）**：`wake` 的 `--dedupe-window` 存於 Daemon 記憶體中，用來抑制短期重試與連發重複（重啟 Sidecar 後即歸零）。若需要跨天或定時輪詢外部 API，請由呼叫端腳本自行記錄最後看過的 `generation`／游標並只在數值變化時才 `wake emit`。
 
 ### 範例 B：用現成 `gh` CLI 轉發 GitHub PR / Issue 事件
 
