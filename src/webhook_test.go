@@ -109,7 +109,7 @@ func TestWebhookLoopbackEnforcementAndSeparateListener(t *testing.T) {
 		t.Fatalf("NewStore: %v", err)
 	}
 	bus := NewEventBus(store, newMockDispatcher(), nil)
-	for _, badAddr := range []string{"0.0.0.0:8080", "192.168.1.50:8080", "invalid-no-port"} {
+	for _, badAddr := range []string{"0.0.0.0:8080", "203.0.113.50:8080", "invalid-no-port"} {
 		if _, err := NewWebhookServer(badAddr, store, bus); err == nil {
 			t.Fatalf("expected NewWebhookServer(%q) to fail loopback validation", badAddr)
 		}

@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const sidecarConfigRelative = `.gemini/config/config.json`
+const sidecarConfigRelative = `.gemini/config/config.json` // skill-lint:allow:no-hardcoded-engine-dir
 
 // version is injected at build time via -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
@@ -224,7 +224,7 @@ func formatFilterMap(m map[string]string) string {
 
 func cmdAdd(args []string) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
-	homeDir := fs.String("home", "", "Override wake state directory (default: ~/.gemini/antigravity/waking-agents)")
+	homeDir := fs.String("home", "", "Override wake state directory (default: ~/.gemini/antigravity/waking-agents)") // skill-lint:allow:no-hardcoded-engine-dir
 	sourceStr := fs.String("source", "fs", "Event source (default: fs; e.g. ci, gcs, custom)")
 	targetPath := fs.String("path", "", "Directory or file path to watch (required for source=fs)")
 	prompt := fs.String("prompt", "", "Message sent to the target session when triggered (required)")

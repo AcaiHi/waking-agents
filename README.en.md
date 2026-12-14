@@ -91,42 +91,38 @@ Measured on Intel Core i7-14700F (Windows amd64, Go 1.24). Reproduce via `cd src
 
 ## CLI Quick Reference
 
-All subcommands accept flags before or after positional arguments:
+All subcommands accept flags before or after positional arguments (assuming `wake` is installed on `PATH`):
 
 ```bash
-# Primary path under .agents-hub (fallback to ~/.claude or ~/.gemini/config if needed)
-WAKE="$HOME/.agents-hub/skills/waking-agents/bin/wake"   # wake.exe on Windows
-# In PowerShell, prefix variable invocation with `&`: & $WAKE status
-
 # 1. Version, Sidecar manifest setup, and health/address check
-$WAKE --version
-$WAKE install-sidecar                          # writes sidecar.json; never touches config.json
-$WAKE status
+wake --version
+wake install-sidecar                          # writes sidecar.json; never touches config.json
+wake status
 
 # 2. Local filesystem rule (fs, defaults: --once=true, --as-user=true, --debounce 1s)
-$WAKE add --name "New Paper PDF" --path "./downloads/papers" --glob "*.pdf" \
+wake add --name "New Paper PDF" --path "./downloads/papers" --glob "*.pdf" \
   --prompt "New PDF arrived. Please summarize:\n{{events}}"
 
 # 3. Non-fs rule + single or NDJSON piped pushes via wake emit
-$WAKE add --source app --on "order.*" --repeat --cooldown 10s \
+wake add --source app --on "order.*" --repeat --cooldown 10s \
   --prompt "Order update: [{{event.type}}] {{event.title}} | {{event.payload}}"
 
-echo '{"step":"eval","passed":true}' | $WAKE emit --source custom --type build.done \
+echo '{"step":"eval","passed":true}' | wake emit --source custom --type build.done \
   --title "Pipeline completed" --dedupe-key "eval-42" --payload-file -
 
 # Stream NDJSON envelopes (omitted source/event_type inherit CLI defaults)
-my-producer --ndjson | $WAKE emit --stdin --source app --type order.updated
+my-producer --ndjson | wake emit --stdin --source app --type order.updated
 
 # 4. Loopback Webhook Gateway (per-rule Bearer + HMAC-SHA256, fail-closed)
-$WAKE add --source app --on "order.created" --webhook \
+wake add --source app --on "order.created" --webhook \
   --webhook-token-env WEBHOOK_BEARER_TOKEN --webhook-hmac-env WEBHOOK_HMAC_SECRET \
   --prompt "Webhook received ({{event.type}}): {{event.title}}"
 
 # 5. Escape hatch and housekeeping
-$WAKE wait --path "./outputs" --glob "*.csv" --debounce 1s --timeout 30m
-$WAKE list --all
-$WAKE logs --tail 20
-$WAKE prune --dry-run
+wake wait --path "./outputs" --glob "*.csv" --debounce 1s --timeout 30m
+wake list --all
+wake logs --tail 20
+wake prune --dry-run
 ```
 
 See [SKILL.md](SKILL.md) for `{{event.*}}` template variables and agent instructions, and [docs/producers.en.md](docs/producers.en.md) for external producer pipe examples.
@@ -184,38 +180,38 @@ waking-agents/
 
 ## Installation & Upgrading
 
-### Option 1: Prebuilt 4-Platform Binary from GitHub Releases (No Go Required)
+### Option 1: Prebuilt 4-Platform Binary on `PATH` (No Go Required)
 
 Available for **Windows (`amd64`)**, **macOS (`arm64` / `amd64`)**, and **Linux (`amd64`)**:
 
-1. Clone into your agent skills directory (e.g., `~/.agents-hub/skills/waking-agents`, `~/.claude/skills/waking-agents`, or `~/.gemini/config/skills/waking-agents`):
+1. Clone into your agent skills directory (e.g., `~/.claude/skills/waking-agents` or `~/.gemini/config/skills/waking-agents`):
    ```bash
-   git clone https://github.com/AcaiHi/waking-agents.git ~/.agents-hub/skills/waking-agents
+   git clone https://github.com/AcaiHi/waking-agents.git ~/.gemini/config/skills/waking-agents
    ```
-2. Download `wake` from [GitHub Releases](https://github.com/AcaiHi/waking-agents/releases) into `<skill-dir>/bin/wake` (`wake.exe` on Windows).
+2. Download `wake` from [GitHub Releases](https://github.com/AcaiHi/waking-agents/releases), rename it to `wake` (`wake.exe` on Windows), and place it in a directory on `PATH` (e.g., `~/.local/bin`, `/usr/local/bin`, or a Windows `bin` directory on `PATH`).
 3. Register the Sidecar manifest and enable **`Agent Wakeup`** once in Antigravity Automations Dashboard:
    ```bash
-   ~/.agents-hub/skills/waking-agents/bin/wake install-sidecar
+   wake install-sidecar
    ```
 
-### Option 2: Build from Source (Go 1.24+)
+### Option 2: Install from Source to `PATH` (Go 1.24+)
 
 ```bash
-git clone https://github.com/AcaiHi/waking-agents.git ~/.agents-hub/skills/waking-agents
-cd ~/.agents-hub/skills/waking-agents/src
-go build -ldflags "-s -w -X main.version=dev" -o ../bin/wake .   # wake.exe on Windows
+git clone https://github.com/AcaiHi/waking-agents.git ~/.gemini/config/skills/waking-agents
+cd ~/.gemini/config/skills/waking-agents/src
+go install -ldflags "-s -w" .
 
-# Register Sidecar manifest (does not touch config.json)
-../bin/wake install-sidecar
+# Ensure $GOPATH/bin (typically ~/go/bin) is on PATH, then register the Sidecar manifest (does not touch config.json)
+wake install-sidecar
 ```
 
-### Upgrading a Running Windows Sidecar (v1.x / v2.0.0 -> v3.0.0)
+### Upgrading a Running Windows Sidecar
 
-Windows locks running `.exe` binaries. With `sidecar.json` set to `restart_policy: always`, stop the running process before overwriting `bin\wake.exe` (your existing `rules.json` remains untouched and intact):
+Windows locks running `.exe` binaries. With `sidecar.json` set to `restart_policy: always`, stop the running process before overwriting `wake.exe` (your existing `rules.json` remains untouched and intact):
 
 ```powershell
 Stop-Process -Name wake
-# Copy/build the new bin\wake.exe (Sidecar automatically restarts it)
-& "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe" --version
-& "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe" status
+# Copy/install the new wake.exe (Sidecar automatically restarts it)
+wake --version
+wake status
 ```

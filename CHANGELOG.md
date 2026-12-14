@@ -4,6 +4,17 @@
 
 ---
 
+## [3.0.1] - 2026-12-14
+
+接入 `AcaiHi/skill-ci` 衛生閘道並移除本機專屬路徑假設（#23）。
+
+### Changed
+- **接入 CI 衛生檢查**：於 `.github/workflows/ci.yml` 新增獨立 `hygiene` job，呼叫 `AcaiHi/skill-ci/.github/workflows/skill-hygiene.yml@v1`。
+- **純 `PATH` 命令契約**：重寫 `SKILL.md`、`README.md`、`README.en.md`、`docs/producers.md` 與 `docs/producers.en.md`，移除個人目錄與執行檔路徑變數探測樣板，統一透過 `PATH` 直接呼叫 `wake`，並補齊標準 `PATH`／`go install` 安裝指南；中性化歷史紀錄檔案中的個人目錄字樣。
+- **顯式標註引擎適配路徑與標準化測試 IP**：於 `src/dispatcher.go`、`src/main.go`、`src/sidecar.go`、`src/store.go` 保留既有 `~/.gemini` Antigravity Sidecar／`agentapi`／`rules.json` 100% 相容路徑並加上 `skill-lint:allow:no-hardcoded-engine-dir`；將 `src/webhook_test.go` 非 loopback 測試位址改為 RFC 5737 範例 IP `203.0.113.50:8080`。
+
+---
+
 ## [3.0.0] - 2026-12-14
 
 架構重大收斂（純 Unix 核心簡化重構）：遵循 Unix「只做好一件事」原則，將 `waking-agents` 收斂為平台無關的本機事件喚醒路由器（`fs` ＋ `wake emit` / `--stdin` ＋ 通用 Loopback Webhook），把第三方平台認證與輪詢移交給呼叫端既有工具（`gh`、`gcloud` 或外部腳本）。由於移除內建 Connector 模組、3 支獨立執行檔與平台特例解析，依 SemVer 正式發布為 **`v3.0.0`**。
@@ -64,7 +75,7 @@
 
 ## [1.0.1] - 2026-12-11
 
-緊急修復版（Hotfix）：修復實機常駐 Sidecar 派送預設 `session` 規則時觸發 `agentapi send-message` 旗標互斥導致 100% 喚醒失敗的 P0 缺陷，並補齊 `SKILL.md` 與雙語文件的 `.agents-hub` 執行檔路徑指引。
+緊急修復版（Hotfix）：修復實機常駐 Sidecar 派送預設 `session` 規則時觸發 `agentapi send-message` 旗標互斥導致 100% 喚醒失敗的 P0 缺陷，並補齊 `SKILL.md` 與雙語文件的集中技能目錄執行檔路徑指引。
 
 ### Fixed
 - **`agentapi send-message` `--title`／`--as-user` 互斥契約修復（#9、#10）**：
@@ -74,8 +85,8 @@
   - 更新 `src/cli_test.go` 的 `TestBuildAgentAPIArgsAndDescribe`，並新增 `TestAgentAPISendMessageFlagContract` 驗證全模式／旗標組合的互斥不變數；當本機存在 `agentapi` 時同步驗證 `agentapi send-message --help` 契約，於無 `agentapi` 的 CI 環境自動略過。
 
 ### Documentation
-- **`SKILL.md` 與雙語文件 `.agents-hub` 路徑收斂（#11、#12）**：
-  - 比照 `calling-agents` 與 `parsing-sessions`，將 `$HOME\.agents-hub\skills\waking-agents\bin\wake.exe`（與對應 Unix 路徑）列為首選執行檔位置，保留 `.claude`／`.gemini` 備援路徑，並補上 PowerShell 變數呼叫必須加上 `& $WAKE` 的防呆提示。
+- **`SKILL.md` 與雙語文件集中技能目錄路徑收斂（#11、#12）**：
+  - 統一文件內的執行檔定位範例與備援技能目錄說明，並補上 PowerShell 變數呼叫必須加上 `&` 運算子的防呆提示（已於 `v3.0.1` 進一步簡化為跨平台純 `PATH` 命令契約）。
   - 更新 `evals/eval-record.json`（新增 `EV-05` 紀錄 `v1.0.1` 契約回歸驗證）與 `CHANGELOG.md`。
 
 ---

@@ -28,7 +28,7 @@ func resolveSidecarManifestPath(configDir string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("resolve user home dir: %w", err)
 		}
-		base = filepath.Join(home, ".gemini", "config")
+		base = filepath.Join(home, ".gemini", "config") // skill-lint:allow:no-hardcoded-engine-dir
 	}
 	absBase, err := filepath.Abs(base)
 	if err != nil {
@@ -81,13 +81,13 @@ func cmdInstallSidecar(args []string) error {
 	return cmdInstallSidecarTo(args, os.Stdout)
 }
 
-// cmdInstallSidecarTo writes ~/.gemini/config/sidecars/agent-wakeup/sidecar.json using the
+// cmdInstallSidecarTo writes ~/.gemini/config/sidecars/agent-wakeup/sidecar.json using the // skill-lint:allow:no-hardcoded-engine-dir
 // current executable path. By design it never creates or modifies config.json; users enable
 // the sidecar explicitly in Antigravity Automations Dashboard.
 func cmdInstallSidecarTo(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("install-sidecar", flag.ContinueOnError)
 	fs.SetOutput(out)
-	configDir := fs.String("config-dir", "", "Override Antigravity config directory (default: ~/.gemini/config)")
+	configDir := fs.String("config-dir", "", "Override Antigravity config directory (default: ~/.gemini/config)") // skill-lint:allow:no-hardcoded-engine-dir
 	binaryPath := fs.String("binary", "", "Override wake binary path written to sidecar.json (default: current executable)")
 	jsonOut := fs.Bool("json", false, "Output installation result as JSON")
 	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
@@ -144,7 +144,7 @@ func cmdUninstallSidecar(args []string) error {
 func cmdUninstallSidecarTo(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("uninstall-sidecar", flag.ContinueOnError)
 	fs.SetOutput(out)
-	configDir := fs.String("config-dir", "", "Override Antigravity config directory (default: ~/.gemini/config)")
+	configDir := fs.String("config-dir", "", "Override Antigravity config directory (default: ~/.gemini/config)") // skill-lint:allow:no-hardcoded-engine-dir
 	jsonOut := fs.Bool("json", false, "Output uninstallation result as JSON")
 	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return err

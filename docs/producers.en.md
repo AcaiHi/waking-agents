@@ -68,8 +68,7 @@ gcloud storage objects list gs://my-bucket/submissions.json --format=json \
 On Windows PowerShell (zero external dependencies, no `jq` required):
 
 ```powershell
-# 2b. Native Windows PowerShell (no jq required)
-$WAKE = "$HOME\.agents-hub\skills\waking-agents\bin\wake.exe"
+# 2b. Native Windows PowerShell (no jq required; assumes wake is on PATH)
 gcloud storage objects describe gs://my-bucket/submissions.json --format="json(name,bucket,generation,metageneration,size)" |
   ConvertFrom-Json |
   ForEach-Object {
@@ -80,7 +79,7 @@ gcloud storage objects describe gs://my-bucket/submissions.json --format="json(n
       payload    = $_
     } | ConvertTo-Json -Compress -Depth 6
   } |
-  & $WAKE emit --stdin --source gcs --type object.updated
+  wake emit --stdin --source gcs --type object.updated
 ```
 
 > **Stateless vs. Stateful Polling Boundary**: `--dedupe-window` is kept in daemon memory to suppress short-term bursts and retries (it resets when the daemon restarts). For long-running periodic pollers, persist your last-seen `generation` or cursor on the caller side and pipe to `wake emit` only when state actually changes.
