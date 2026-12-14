@@ -96,8 +96,8 @@ func printUsage() {
 
 Usage:
   wake add     [--source <name>] [--path <dir|file>] --prompt <text> [options]
-  wake emit    --source <name> --type <event_type> [options]
-  wake emit    --stdin [--source <default>] [--type <default>] [--json] [--home <dir>]
+  wake emit    --source <name> --type <event_type> [--dry-run] [options]
+  wake emit    --stdin [--source <default>] [--type <default>] [--dry-run] [--json] [--home <dir>]
   wake list    [--all] [--json] [--home <dir>]
   wake remove  <rule-id> [--home <dir>]
   wake enable            <rule-id> [--home <dir>]
@@ -245,10 +245,14 @@ func cmdAdd(args []string) error {
 	debounceStr := fs.String("debounce", "", "Quiet window before firing (default: 1s for fs, 0s for non-fs)")
 	cooldownStr := fs.String("cooldown", defaultCooldown, "Minimum interval between repeat triggers (e.g. 3s, 30s)")
 	dedupeWindowStr := fs.String("dedupe-window", defaultDedupeWindow, "Sliding dedupe_key window for non-fs events (e.g. 60s, 0s to disable)")
+	expiresInStr := fs.String("expires-in", "", "Auto-disable rule after this duration (e.g. 4h, 30m; mutually exclusive with --until)")
+	untilStr := fs.String("until", "", "Auto-disable rule at RFC3339 timestamp (mutually exclusive with --expires-in)")
 	webhookEnabled := fs.Bool("webhook", false, "Enable inbound loopback webhook endpoint for this rule (non-fs only)")
 	webhookTokenEnv := fs.String("webhook-token-env", "", "Environment variable name holding inbound webhook Bearer token")
 	webhookHMACEnv := fs.String("webhook-hmac-env", "", "Environment variable name holding inbound webhook HMAC-SHA256 secret")
 	webhookSigHeader := fs.String("webhook-sig-header", "", "HTTP header carrying webhook HMAC signature (default: X-Hub-Signature-256)")
+	var webhookCORSOrigins stringSliceFlag
+	fs.Var(&webhookCORSOrigins, "webhook-cors-origin", "Allowed browser Origin for loopback webhook CORS/PNA (repeatable or comma-separated; explicit scheme://host[:port], no '*')")
 	once := fs.Bool("once", true, "Auto-disable rule after first successful trigger (set --once=false for repeat)")
 	repeat := fs.Bool("repeat", false, "Shorthand for --once=false (keep watching after each trigger)")
 	jsonOut := fs.Bool("json", false, "Print created rule as JSON")
@@ -348,14 +352,41 @@ func cmdAdd(args []string) error {
 		return fmt.Errorf("invalid --dedupe-window: %w", err)
 	}
 
-	hasWebhookFlags := *webhookEnabled || visited["webhook-token-env"] || visited["webhook-hmac-env"] || visited["webhook-sig-header"]
+	nowTime := time.Now()
+	var expiresAt string
+	hasExpiresIn := visited["expires-in"] || strings.TrimSpace(*expiresInStr) != ""
+	hasUntil := visited["until"] || strings.TrimSpace(*untilStr) != ""
+	if hasExpiresIn && hasUntil {
+		return errors.New("--expires-in and --until are mutually exclusive")
+	}
+	if hasExpiresIn {
+		ttl, err := time.ParseDuration(strings.TrimSpace(*expiresInStr))
+		if err != nil {
+			return fmt.Errorf("invalid --expires-in: %w", err)
+		}
+		if ttl <= 0 {
+			return errors.New("--expires-in must be greater than 0")
+		}
+		expiresAt = nowTime.Add(ttl).Format(time.RFC3339Nano)
+	} else if hasUntil {
+		untilTime, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*untilStr))
+		if err != nil {
+			return fmt.Errorf("invalid --until (expected RFC3339 timestamp): %w", err)
+		}
+		if !untilTime.After(nowTime) {
+			return errors.New("--until must be in the future")
+		}
+		expiresAt = untilTime.Format(time.RFC3339Nano)
+	}
+
+	hasWebhookFlags := *webhookEnabled || visited["webhook-token-env"] || visited["webhook-hmac-env"] || visited["webhook-sig-header"] || visited["webhook-cors-origin"]
 	var webhookCfg *WebhookConfig
 	if hasWebhookFlags {
 		if source == "fs" {
 			return errors.New("--webhook and webhook auth flags are only supported for non-fs sources")
 		}
 		if !*webhookEnabled {
-			return errors.New("--webhook is required when specifying --webhook-token-env, --webhook-hmac-env, or --webhook-sig-header")
+			return errors.New("--webhook is required when specifying --webhook-token-env, --webhook-hmac-env, --webhook-sig-header, or --webhook-cors-origin")
 		}
 		validatedWHTokenEnv := ""
 		if visited["webhook-token-env"] || *webhookTokenEnv != "" {
@@ -380,11 +411,16 @@ func cmdAdd(args []string) error {
 		if strings.ContainsAny(sigHeader, "\r\n") {
 			return errors.New("--webhook-sig-header must not contain CR or LF")
 		}
+		allowedOrigins, err := parseCORSOrigins(webhookCORSOrigins)
+		if err != nil {
+			return fmt.Errorf("invalid --webhook-cors-origin: %w", err)
+		}
 		webhookCfg = &WebhookConfig{
 			Enabled:         true,
 			TokenEnv:        validatedWHTokenEnv,
 			HMACSecretEnv:   validatedWHHMACEnv,
 			SignatureHeader: sigHeader,
+			AllowedOrigins:  allowedOrigins,
 		}
 	}
 
@@ -412,7 +448,7 @@ func cmdAdd(args []string) error {
 		effectiveOnce = false
 	}
 
-	now := time.Now().Format(time.RFC3339)
+	now := nowTime.Format(time.RFC3339)
 	rule := Rule{
 		ID:         ruleID,
 		Name:       strings.TrimSpace(*name),
@@ -433,6 +469,7 @@ func cmdAdd(args []string) error {
 		Prompt:     strings.TrimSpace(*prompt),
 		CreatedAt:  now,
 		UpdatedAt:  now,
+		ExpiresAt:  expiresAt,
 		On:         onTypes,
 		Filter:     filters,
 		Webhook:    webhookCfg,
@@ -486,6 +523,9 @@ func cmdAdd(args []string) error {
 			if rule.Webhook.HMACSecretEnv != "" {
 				fmt.Printf("  WHHMAC:    %s (header=%s)\n", rule.Webhook.HMACSecretEnv, nonEmpty(rule.Webhook.SignatureHeader, defaultWebhookSignatureHeader))
 			}
+			if len(rule.Webhook.AllowedOrigins) > 0 {
+				fmt.Printf("  WHCORS:    %s\n", strings.Join(rule.Webhook.AllowedOrigins, ","))
+			}
 		}
 	}
 	if rule.TargetMode == "new_conversation" {
@@ -501,6 +541,9 @@ func cmdAdd(args []string) error {
 	} else {
 		fmt.Printf("  Timing:    debounce=%s | cooldown=%s | dedupe=%s | once=%v\n",
 			rule.Debounce, rule.Cooldown, nonEmpty(rule.DedupeWindow, defaultDedupeWindow), rule.Once)
+	}
+	if rule.ExpiresAt != "" {
+		fmt.Printf("  Expires:   %s\n", rule.ExpiresAt)
 	}
 
 	// Surface a helpful warning if the daemon isn't running yet.
@@ -528,9 +571,10 @@ func cmdList(args []string) error {
 		return err
 	}
 
+	now := time.Now()
 	filtered := make([]Rule, 0, len(rf.Rules))
 	for _, r := range rf.Rules {
-		if *showAll || r.Enabled {
+		if *showAll || (r.Enabled && !r.IsExpiredAt(now)) {
 			filtered = append(filtered, r)
 		}
 	}
@@ -549,7 +593,9 @@ func cmdList(args []string) error {
 
 	for _, r := range filtered {
 		state := "ACTIVE"
-		if !r.Enabled {
+		if r.IsExpiredAt(now) {
+			state = "EXPIRED"
+		} else if !r.Enabled {
 			if r.Once && r.TriggeredCount > 0 {
 				state = "TRIGGERED"
 			} else {
@@ -596,8 +642,14 @@ func cmdList(args []string) error {
 						whLine += " sig_header=" + r.Webhook.SignatureHeader
 					}
 				}
+				if len(r.Webhook.AllowedOrigins) > 0 {
+					whLine += " cors_origins=" + strings.Join(r.Webhook.AllowedOrigins, ",")
+				}
 				fmt.Println(whLine)
 			}
+		}
+		if r.ExpiresAt != "" {
+			fmt.Printf("  expires=%s\n", r.ExpiresAt)
 		}
 		fmt.Printf("  target=%s triggered=%d last=%s status=%s\n", target, r.TriggeredCount, nonEmpty(r.LastTriggeredAt, "-"), nonEmpty(r.LastStatus, "-"))
 		if r.LastError != "" {
@@ -665,10 +717,14 @@ func cmdSetEnabled(args []string, enabled bool) error {
 	}
 
 	_, err = store.UpdateRules(func(rf *RuleFile) error {
+		now := time.Now()
 		for i := range rf.Rules {
 			if rf.Rules[i].ID == ruleID {
+				if enabled && rf.Rules[i].IsExpiredAt(now) {
+					return fmt.Errorf("rule %q expired at %s; remove and recreate it with a new expiry", ruleID, rf.Rules[i].ExpiresAt)
+				}
 				rf.Rules[i].Enabled = enabled
-				rf.Rules[i].UpdatedAt = time.Now().Format(time.RFC3339)
+				rf.Rules[i].UpdatedAt = now.Format(time.RFC3339)
 				return nil
 			}
 		}
@@ -681,18 +737,19 @@ func cmdSetEnabled(args []string, enabled bool) error {
 	return nil
 }
 
-func isRulePrunable(r Rule, includeDisabled bool, cutoff time.Time) bool {
+func isRulePrunable(r Rule, includeDisabled bool, cutoff time.Time, now time.Time) bool {
 	// Never prune active rules.
 	if r.Enabled {
 		return false
 	}
 	isTriggeredOnce := r.Once && r.TriggeredCount > 0
-	if !includeDisabled && !isTriggeredOnce {
+	isExpired := r.IsExpiredAt(now)
+	if !includeDisabled && !isTriggeredOnce && !isExpired {
 		return false
 	}
 	if !cutoff.IsZero() {
-		tsStr := nonEmpty(r.LastTriggeredAt, nonEmpty(r.UpdatedAt, r.CreatedAt))
-		ts, err := time.Parse(time.RFC3339, tsStr)
+		tsStr := nonEmpty(r.LastTriggeredAt, nonEmpty(r.UpdatedAt, nonEmpty(r.ExpiresAt, r.CreatedAt)))
+		ts, err := time.Parse(time.RFC3339Nano, tsStr)
 		if err != nil {
 			return false
 		}
@@ -717,9 +774,10 @@ func cmdPrune(args []string) error {
 		return errors.New("--days cannot be negative")
 	}
 
+	now := time.Now()
 	var cutoff time.Time
 	if *days > 0 {
-		cutoff = time.Now().Add(-time.Duration(*days) * 24 * time.Hour)
+		cutoff = now.Add(-time.Duration(*days) * 24 * time.Hour)
 	}
 
 	store, err := NewStore(*homeDir)
@@ -736,7 +794,7 @@ func cmdPrune(args []string) error {
 			return err
 		}
 		for _, r := range rf.Rules {
-			if isRulePrunable(r, *includeDisabled, cutoff) {
+			if isRulePrunable(r, *includeDisabled, cutoff, now) {
 				removedIDs = append(removedIDs, r.ID)
 			} else {
 				remaining++
@@ -746,7 +804,7 @@ func cmdPrune(args []string) error {
 		rf, err := store.UpdateRules(func(rf *RuleFile) error {
 			kept := make([]Rule, 0, len(rf.Rules))
 			for _, r := range rf.Rules {
-				if isRulePrunable(r, *includeDisabled, cutoff) {
+				if isRulePrunable(r, *includeDisabled, cutoff, now) {
 					removedIDs = append(removedIDs, r.ID)
 					continue
 				}
@@ -802,9 +860,10 @@ func cmdStatus(args []string) error {
 	if err != nil {
 		return err
 	}
+	now := time.Now()
 	activeCount := 0
 	for _, r := range rf.Rules {
-		if r.Enabled {
+		if r.Enabled && !r.IsExpiredAt(now) {
 			activeCount++
 		}
 	}
@@ -1048,13 +1107,17 @@ func shouldRetryEmitWithReload(err error) bool {
 	return false
 }
 
-func postEmitEnvelope(client *http.Client, addr, token string, env EventEnvelope) (IngestResponse, error) {
+func postEmitEnvelope(client *http.Client, addr, token string, env EventEnvelope, dryRun bool) (IngestResponse, error) {
 	reqBody, err := json.Marshal(env)
 	if err != nil {
 		return IngestResponse{}, fmt.Errorf("encode event envelope: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/v1/emit", bytes.NewReader(reqBody))
+	endpoint := "http://" + addr + "/v1/emit"
+	if dryRun {
+		endpoint += "?dry_run=1"
+	}
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(reqBody))
 	if err != nil {
 		return IngestResponse{}, fmt.Errorf("build emit request: %w", err)
 	}
@@ -1089,16 +1152,30 @@ func postEmitEnvelope(client *http.Client, addr, token string, env EventEnvelope
 }
 
 func printIngestSummaryTo(w io.Writer, ingestResp IngestResponse) {
-	fmt.Fprintf(w, "Event %s processed (matched_rules=%d)\n", ingestResp.EventID, ingestResp.MatchedRules)
+	if ingestResp.DryRun {
+		fmt.Fprintf(w, "[dry-run] Event %s evaluated (matched_rules=%d, skipped=%d)\n",
+			ingestResp.EventID, ingestResp.MatchedRules, len(ingestResp.Skipped))
+	} else {
+		fmt.Fprintf(w, "Event %s processed (matched_rules=%d)\n", ingestResp.EventID, ingestResp.MatchedRules)
+	}
 	for _, r := range ingestResp.Results {
 		line := fmt.Sprintf("  rule=%s status=%s", r.RuleID, r.Status)
 		if r.RetryAfter != "" {
 			line += " retry_after=" + r.RetryAfter
 		}
+		if r.Reason != "" {
+			line += " reason=" + r.Reason
+		}
 		if r.Error != "" {
 			line += " error=" + r.Error
 		}
 		fmt.Fprintln(w, line)
+		if ingestResp.DryRun && r.RenderedPrompt != "" {
+			fmt.Fprintf(w, "    prompt: %s\n", r.RenderedPrompt)
+		}
+	}
+	for _, s := range ingestResp.Skipped {
+		fmt.Fprintf(w, "  skipped rule=%s reason=%s\n", s.RuleID, s.Reason)
 	}
 }
 
@@ -1130,6 +1207,7 @@ func cmdEmitWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	payloadStr := fs.String("payload", "", "JSON payload or plain text")
 	payloadFile := fs.String("payload-file", "", "Read payload from file path or '-' for stdin")
 	useStdin := fs.Bool("stdin", false, "Read NDJSON event envelopes from stdin (one JSON object per line)")
+	dryRun := fs.Bool("dry-run", false, "Evaluate matching rules and prompt rendering without dispatching or mutating state")
 	var metaSpecs stringSliceFlag
 	fs.Var(&metaSpecs, "meta", "Metadata key=value pairs (repeatable or comma-separated)")
 	jsonOut := fs.Bool("json", false, "Output server response as JSON")
@@ -1161,7 +1239,7 @@ func cmdEmitWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		if err != nil {
 			return err
 		}
-		return streamEmitNDJSON(stdin, stdout, stderr, *homeDir, client, addr, token, *source, *eventType, *jsonOut)
+		return streamEmitNDJSONWithOptions(stdin, stdout, stderr, *homeDir, client, addr, token, *source, *eventType, *dryRun, *jsonOut)
 	}
 
 	if strings.TrimSpace(*source) == "" {
@@ -1239,7 +1317,7 @@ func cmdEmitWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	if err != nil {
 		return err
 	}
-	ingestResp, err := postEmitEnvelope(client, addr, token, env)
+	ingestResp, err := postEmitEnvelope(client, addr, token, env, *dryRun)
 	if err != nil {
 		return err
 	}
@@ -1256,6 +1334,10 @@ func cmdEmitWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 }
 
 func streamEmitNDJSON(stdin io.Reader, stdout, stderr io.Writer, homeDir string, client *http.Client, addr, token, defaultSource, defaultType string, jsonOut bool) error {
+	return streamEmitNDJSONWithOptions(stdin, stdout, stderr, homeDir, client, addr, token, defaultSource, defaultType, false, jsonOut)
+}
+
+func streamEmitNDJSONWithOptions(stdin io.Reader, stdout, stderr io.Writer, homeDir string, client *http.Client, addr, token, defaultSource, defaultType string, dryRun, jsonOut bool) error {
 	scanner := bufio.NewScanner(stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2<<20)
 
@@ -1285,11 +1367,11 @@ func streamEmitNDJSON(stdin io.Reader, stdout, stderr io.Writer, homeDir string,
 			continue
 		}
 
-		ingestResp, err := postEmitEnvelope(client, addr, token, env)
+		ingestResp, err := postEmitEnvelope(client, addr, token, env, dryRun)
 		if err != nil && shouldRetryEmitWithReload(err) {
 			if newClient, newAddr, newToken, reloadErr := loadDaemonIPCClient(homeDir); reloadErr == nil {
 				client, addr, token = newClient, newAddr, newToken
-				ingestResp, err = postEmitEnvelope(client, addr, token, env)
+				ingestResp, err = postEmitEnvelope(client, addr, token, env, dryRun)
 			}
 		}
 		if err != nil {

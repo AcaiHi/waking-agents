@@ -309,25 +309,39 @@ func parseKeyValueSpecs(inputs []string, label string) (map[string]string, error
 
 // MatchEvent checks whether an EventEnvelope satisfies the rule's --on and --filter criteria.
 func MatchEvent(r Rule, env EventEnvelope) bool {
+	ok, _ := ExplainEventMatch(r, env)
+	return ok
+}
+
+// ExplainEventMatch checks whether env matches the rule's --on and --filter criteria,
+// returning a deterministic diagnostic reason when it does not match.
+func ExplainEventMatch(r Rule, env EventEnvelope) (bool, string) {
 	if !matchEventOn(r.On, env.EventType) {
-		return false
+		return false, fmt.Sprintf("event_type %q did not match on [%s]", env.EventType, strings.Join(r.On, ","))
 	}
 	if len(r.Filter) == 0 {
-		return true
+		return true, ""
 	}
+
+	keys := make([]string, 0, len(r.Filter))
+	for k := range r.Filter {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 
 	var payloadMap map[string]any
 	payloadParsed := false
-	for k, want := range r.Filter {
+	for _, k := range keys {
+		want := r.Filter[k]
 		got, ok := lookupEnvelopeValue(env, k, &payloadMap, &payloadParsed)
 		if !ok {
-			return false
+			return false, fmt.Sprintf("filter key %q not present in event", k)
 		}
 		if !matchFilterValue(got, want) {
-			return false
+			return false, fmt.Sprintf("filter %s=%q did not match", k, want)
 		}
 	}
-	return true
+	return true, ""
 }
 
 func matchEventOn(on []string, eventType string) bool {

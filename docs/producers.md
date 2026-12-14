@@ -160,3 +160,24 @@ curl -sS -X POST "http://127.0.0.1:<port>/v1/webhooks/<rule_id>" \
   -H "X-Hub-Signature-256: $SIG" \
   -d "$BODY"
 ```
+
+### 瀏覽器跨域呼叫（選配 CORS 與 Private Network Access 白名單）
+
+預設情況下，Loopback Webhook 不開放跨來源瀏覽器呼叫（`OPTIONS` preflight 回傳 `403`）。若需從特定網頁或瀏覽器擴充功能透過 `fetch` 觸發喚醒，可明確指定白名單 `--webhook-cors-origin`（可重複指定，嚴禁萬用字元 `*` 與 `null`）：
+
+```bash
+wake add --source browser --on video.ended,video.paused --repeat --expires-in 4h \
+  --webhook --webhook-token-env WEBHOOK_BEARER_TOKEN \
+  --webhook-cors-origin "https://app.example.com" \
+  --prompt "瀏覽器事件（{{event.type}}）：{{event.title}}"
+```
+
+白名單內來源的 `OPTIONS` preflight 會回傳 `204 No Content` 並附帶 `Access-Control-Allow-Origin` 與 `Access-Control-Allow-Private-Network: true`；非白名單來源的 `OPTIONS` 與 `POST` 皆 fail-closed 回傳 `403`。
+
+### 空跑驗證規則匹配與 Prompt 展開（`--dry-run`）
+
+在實際接入外部腳本前，可加 `--dry-run`（支援單筆與 `--stdin`）驗證 `--on`、`--filter`、去重／冷卻狀態與 `{{event.*}}` 展開結果，完全不寫入快取、不記日誌也不發送喚醒訊息：
+
+```bash
+wake emit --source browser --type video.ended --title "Training" --dry-run --json
+```

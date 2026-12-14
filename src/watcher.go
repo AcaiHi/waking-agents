@@ -34,6 +34,7 @@ func ruleConfigFingerprint(r Rule) string {
 		Debounce     string            `json:"debounce"`
 		Cooldown     string            `json:"cooldown"`
 		DedupeWindow string            `json:"dedupe_window"`
+		ExpiresAt    string            `json:"expires_at,omitempty"`
 		Once         bool              `json:"once"`
 		TargetMode   string            `json:"target_mode"`
 		SessionID    string            `json:"session_id"`
@@ -57,6 +58,7 @@ func ruleConfigFingerprint(r Rule) string {
 		Debounce:     r.Debounce,
 		Cooldown:     r.Cooldown,
 		DedupeWindow: r.DedupeWindow,
+		ExpiresAt:    r.ExpiresAt,
 		Once:         r.Once,
 		TargetMode:   r.TargetMode,
 		SessionID:    r.SessionID,
@@ -491,10 +493,41 @@ func (d *Daemon) syncRules(ctx context.Context) {
 		return
 	}
 
+	now := time.Now()
+	var expiredIDs []string
+	for _, r := range rf.Rules {
+		if r.Enabled && r.IsExpiredAt(now) {
+			expiredIDs = append(expiredIDs, r.ID)
+		}
+	}
+	if len(expiredIDs) > 0 {
+		expiredSet := make(map[string]bool, len(expiredIDs))
+		for _, id := range expiredIDs {
+			expiredSet[id] = true
+		}
+		updated, expErr := d.Store.UpdateRules(func(cur *RuleFile) error {
+			ts := now.Format(time.RFC3339)
+			for i := range cur.Rules {
+				if expiredSet[cur.Rules[i].ID] && cur.Rules[i].Enabled && cur.Rules[i].IsExpiredAt(now) {
+					cur.Rules[i].Enabled = false
+					cur.Rules[i].LastStatus = "expired"
+					cur.Rules[i].UpdatedAt = ts
+					log.Printf("[rule=%s] expired at %s; disabling", cur.Rules[i].ID, cur.Rules[i].ExpiresAt)
+				}
+			}
+			return nil
+		})
+		if expErr != nil {
+			log.Printf("warn: persist expired rules failed: %v", expErr)
+		} else {
+			rf = updated
+		}
+	}
+
 	desiredFS := map[string]Rule{}
 	var nonFSRules []Rule
 	for _, r := range rf.Rules {
-		if !r.Enabled {
+		if !r.Enabled || r.IsExpiredAt(now) {
 			continue
 		}
 		if r.EffectiveSource() == "fs" {
@@ -556,6 +589,9 @@ func (d *Daemon) syncRules(ctx context.Context) {
 }
 
 func (d *Daemon) handleTrigger(ctx context.Context, rule Rule, changes []string, at time.Time) {
+	if rule.IsExpiredAt(at) {
+		return
+	}
 	rendered := renderPrompt(rule, changes, at)
 	res, err := d.Dispatcher.Dispatch(ctx, rule, rendered, changes)
 

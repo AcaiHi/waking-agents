@@ -153,3 +153,24 @@ curl -sS -X POST "http://127.0.0.1:<port>/v1/webhooks/<rule_id>" \
   -H "X-Hub-Signature-256: $SIG" \
   -d "$BODY"
 ```
+
+### Browser Cross-Origin Calls (Opt-In CORS & Private Network Access Whitelist)
+
+By default, Loopback Webhooks reject browser cross-origin preflight requests (`OPTIONS` returns `403`). To allow `fetch` calls from a specific web origin or browser extension, pass explicit whitelisted origins via `--webhook-cors-origin` (repeatable; `*` and `null` are rejected):
+
+```bash
+wake add --source browser --on video.ended,video.paused --repeat --expires-in 4h \
+  --webhook --webhook-token-env WEBHOOK_BEARER_TOKEN \
+  --webhook-cors-origin "https://app.example.com" \
+  --prompt "Browser event ({{event.type}}): {{event.title}}"
+```
+
+Whitelisted origins receive `204 No Content` on `OPTIONS` preflight with `Access-Control-Allow-Origin` and `Access-Control-Allow-Private-Network: true`; non-whitelisted origins fail closed with `403` on both `OPTIONS` and `POST`.
+
+### Dry-Run Diagnostics (`--dry-run`)
+
+Before wiring up a live producer, pass `--dry-run` (supported for both single events and `--stdin`) to inspect rule matching, skipped reasons, active dedupe/cooldown state, and rendered prompts without mutating state or dispatching:
+
+```bash
+wake emit --source browser --type video.ended --title "Training" --dry-run --json
+```

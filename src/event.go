@@ -64,11 +64,13 @@ func validateDedupeKey(raw string) (string, error) {
 
 const (
 	EventStatusDispatched       = "dispatched"
+	EventStatusWouldDispatch    = "would_dispatch"
 	EventStatusDeduped          = "deduped"
 	EventStatusCooldownDeferred = "cooldown_deferred"
 	EventStatusDebounced        = "debounced"
 	EventStatusError            = "error"
 	EventStatusIgnored          = "ignored"
+	EventStatusSkipped          = "skipped"
 )
 
 // EventEnvelope is the unified event payload routed through EventBus across all sources.
@@ -212,6 +214,17 @@ func (c *DedupeCache) SeenOrAdd(ruleID, dedupeKey string, window time.Duration, 
 	return false
 }
 
+// IsSeen reports whether (ruleID, dedupeKey) is currently active in the cache without mutating it.
+func (c *DedupeCache) IsSeen(ruleID, dedupeKey string, window time.Duration, now time.Time) bool {
+	if dedupeKey == "" || window <= 0 {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	exp, ok := c.entries[dedupeCompositeKey(ruleID, dedupeKey)]
+	return ok && exp.After(now)
+}
+
 // DeleteRule removes all deduplication entries belonging to ruleID.
 func (c *DedupeCache) DeleteRule(ruleID string) {
 	prefix := ruleID + "\x00"
@@ -224,21 +237,26 @@ func (c *DedupeCache) DeleteRule(ruleID string) {
 	}
 }
 
-// IngestResult describes the handling outcome of one matched rule for an incoming event.
+// IngestResult describes the handling outcome of one matched (or evaluated) rule for an incoming event.
 type IngestResult struct {
-	RuleID     string `json:"rule_id"`
-	Status     string `json:"status"`
-	TargetMode string `json:"target_mode,omitempty"`
-	SessionID  string `json:"session_id,omitempty"`
-	RetryAfter string `json:"retry_after,omitempty"`
-	Error      string `json:"error,omitempty"`
+	RuleID         string `json:"rule_id"`
+	RuleName       string `json:"rule_name,omitempty"`
+	Status         string `json:"status"`
+	TargetMode     string `json:"target_mode,omitempty"`
+	SessionID      string `json:"session_id,omitempty"`
+	RetryAfter     string `json:"retry_after,omitempty"`
+	RenderedPrompt string `json:"rendered_prompt,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 // IngestResponse summarizes the broadcast result of POST /v1/emit.
 type IngestResponse struct {
 	EventID      string         `json:"event_id"`
+	DryRun       bool           `json:"dry_run,omitempty"`
 	MatchedRules int            `json:"matched_rules"`
 	Results      []IngestResult `json:"results"`
+	Skipped      []IngestResult `json:"skipped,omitempty"`
 }
 
 type ruleBusState struct {
@@ -296,9 +314,10 @@ func (b *EventBus) SetContext(ctx context.Context) {
 
 // SyncRules reconciles active non-fs rules while preserving runtime state for unchanged rules.
 func (b *EventBus) SyncRules(rules []Rule) {
+	now := time.Now()
 	desired := make(map[string]Rule)
 	for _, r := range rules {
-		if r.Enabled && r.EffectiveSource() != "fs" {
+		if r.Enabled && r.EffectiveSource() != "fs" && !r.IsExpiredAt(now) {
 			desired[r.ID] = r
 		}
 	}
@@ -430,13 +449,14 @@ func (b *EventBus) Ingest(ctx context.Context, env EventEnvelope) IngestResponse
 		id string
 		st *ruleBusState
 	}
+	now := time.Now()
 	candidates := make([]ruleCandidate, 0, len(b.states))
 	for _, st := range b.states {
 		st.mu.Lock()
 		active := !st.stopped && !st.onceCompleted
 		rule := st.rule
 		st.mu.Unlock()
-		if active && rule.EffectiveSource() == env.Source && MatchEvent(rule, env) {
+		if active && !rule.IsExpiredAt(now) && rule.EffectiveSource() == env.Source && MatchEvent(rule, env) {
 			candidates = append(candidates, ruleCandidate{id: rule.ID, st: st})
 		}
 	}
@@ -480,7 +500,7 @@ func (b *EventBus) IngestRule(ctx context.Context, ruleID string, env EventEnvel
 	}
 	b.mu.Unlock()
 
-	if !ok || !active {
+	if !ok || !active || rule.IsExpiredAt(time.Now()) {
 		return IngestResult{RuleID: ruleID, Status: EventStatusError, Error: fmt.Sprintf("rule %q not found or disabled", ruleID)}
 	}
 	if rule.EffectiveSource() != env.Source || !MatchEvent(rule, env) {
@@ -492,6 +512,161 @@ func (b *EventBus) IngestRule(ctx context.Context, ruleID string, env EventEnvel
 		}
 	}
 	return b.ingestIntoState(ctx, st, env)
+}
+
+// DryRun evaluates env against all same-source rules without mutating bus state, writing logs, or dispatching.
+func (b *EventBus) DryRun(env EventEnvelope) IngestResponse {
+	if err := env.Normalize(); err != nil {
+		return IngestResponse{
+			EventID: env.ID,
+			DryRun:  true,
+			Results: []IngestResult{{Status: EventStatusError, Error: err.Error()}},
+		}
+	}
+
+	now := time.Now()
+	var allRules []Rule
+	if b.store != nil {
+		if rf, err := b.store.LoadRules(); err == nil {
+			allRules = rf.Rules
+		}
+	}
+	if allRules == nil {
+		b.mu.Lock()
+		for _, st := range b.states {
+			st.mu.Lock()
+			allRules = append(allRules, st.rule)
+			st.mu.Unlock()
+		}
+		b.mu.Unlock()
+	}
+
+	sort.Slice(allRules, func(i, j int) bool {
+		return allRules[i].ID < allRules[j].ID
+	})
+
+	results := make([]IngestResult, 0)
+	skipped := make([]IngestResult, 0)
+
+	for _, r := range allRules {
+		if r.EffectiveSource() != env.Source {
+			continue
+		}
+		if !r.Enabled {
+			reason := "rule is disabled"
+			if r.IsExpiredAt(now) {
+				reason = fmt.Sprintf("rule expired at %s", r.ExpiresAt)
+			} else if r.Once && r.TriggeredCount > 0 {
+				reason = "one-shot rule already completed"
+			}
+			skipped = append(skipped, IngestResult{
+				RuleID:     r.ID,
+				RuleName:   r.Name,
+				Status:     EventStatusSkipped,
+				TargetMode: r.TargetMode,
+				SessionID:  r.SessionID,
+				Reason:     reason,
+			})
+			continue
+		}
+		if r.IsExpiredAt(now) {
+			skipped = append(skipped, IngestResult{
+				RuleID:     r.ID,
+				RuleName:   r.Name,
+				Status:     EventStatusSkipped,
+				TargetMode: r.TargetMode,
+				SessionID:  r.SessionID,
+				Reason:     fmt.Sprintf("rule expired at %s", r.ExpiresAt),
+			})
+			continue
+		}
+
+		matched, mismatchReason := ExplainEventMatch(r, env)
+		if !matched {
+			skipped = append(skipped, IngestResult{
+				RuleID:     r.ID,
+				RuleName:   r.Name,
+				Status:     EventStatusSkipped,
+				TargetMode: r.TargetMode,
+				SessionID:  r.SessionID,
+				Reason:     mismatchReason,
+			})
+			continue
+		}
+
+		debounce, _, dedupeWindow, err := parseRuleDurations(r)
+		if err != nil {
+			results = append(results, IngestResult{
+				RuleID:     r.ID,
+				RuleName:   r.Name,
+				Status:     EventStatusError,
+				TargetMode: r.TargetMode,
+				SessionID:  r.SessionID,
+				Error:      err.Error(),
+			})
+			continue
+		}
+
+		var inFlightOnce, onceCompleted bool
+		var cooldownUntil time.Time
+		b.mu.Lock()
+		st, hasState := b.states[r.ID]
+		if hasState {
+			st.mu.Lock()
+			inFlightOnce = st.inFlightOnce
+			onceCompleted = st.onceCompleted
+			cooldownUntil = st.cooldownUntil
+			st.mu.Unlock()
+		}
+		b.mu.Unlock()
+
+		if onceCompleted {
+			skipped = append(skipped, IngestResult{
+				RuleID:     r.ID,
+				RuleName:   r.Name,
+				Status:     EventStatusSkipped,
+				TargetMode: r.TargetMode,
+				SessionID:  r.SessionID,
+				Reason:     "one-shot rule already completed",
+			})
+			continue
+		}
+
+		rendered := RenderEventPrompt(r, env, now)
+		res := IngestResult{
+			RuleID:         r.ID,
+			RuleName:       r.Name,
+			TargetMode:     r.TargetMode,
+			SessionID:      r.SessionID,
+			RenderedPrompt: rendered,
+		}
+
+		switch {
+		case r.Once && inFlightOnce:
+			res.Status = EventStatusDeduped
+			res.Reason = "one-shot rule dispatch currently in flight"
+		case b.dedupe.IsSeen(r.ID, env.DedupeKey, dedupeWindow, now):
+			res.Status = EventStatusDeduped
+			res.Reason = fmt.Sprintf("dedupe_key %q is active in window (%s)", env.DedupeKey, dedupeWindow)
+		case debounce > 0:
+			res.Status = EventStatusDebounced
+			res.RetryAfter = debounce.String()
+		case !cooldownUntil.IsZero() && now.Before(cooldownUntil):
+			res.Status = EventStatusCooldownDeferred
+			res.RetryAfter = cooldownUntil.Sub(now).Round(time.Millisecond).String()
+		default:
+			res.Status = EventStatusWouldDispatch
+		}
+		results = append(results, res)
+	}
+
+	return IngestResponse{
+		EventID:      env.ID,
+		DryRun:       true,
+		MatchedRules: len(results),
+		Results:      results,
+		Skipped:      skipped,
+	}
 }
 
 func parseRuleDurations(r Rule) (debounce, cooldown, dedupeWindow time.Duration, err error) {
@@ -515,7 +690,7 @@ func (b *EventBus) ingestIntoState(ctx context.Context, st *ruleBusState, env Ev
 
 	st.mu.Lock()
 	rule := st.rule
-	if st.stopped || st.onceCompleted {
+	if st.stopped || st.onceCompleted || rule.IsExpiredAt(now) {
 		st.mu.Unlock()
 		return IngestResult{
 			RuleID:     rule.ID,
@@ -660,6 +835,13 @@ func (b *EventBus) flushRule(ruleID string, gen uint64) {
 	}
 
 	now := time.Now()
+	if st.rule.IsExpiredAt(now) {
+		st.pending = nil
+		st.timer = nil
+		st.mu.Unlock()
+		b.mu.Unlock()
+		return
+	}
 	if !st.cooldownUntil.IsZero() && now.Before(st.cooldownUntil) {
 		remaining := st.cooldownUntil.Sub(now)
 		st.timer = nil

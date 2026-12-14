@@ -46,9 +46,9 @@ wake status
    - **禁止自行修改 `~/.gemini/config/config.json` 啟用 Sidecar**。若 `Daemon running: false`，仍可先寫入規則，再請使用者到 Automations Dashboard 手動啟用 **`Agent Wakeup`** 一次。
 2. **設定規則與安全性紅線**：
    - 省略 `--session` 預設讀取 `ANTIGRAVITY_CONVERSATION_ID`；跨對話改用 `--session <id>`；開新對話用 `--new-conversation`。
-   - 預設 `--once=true`（喚醒成功一次即停用；派送失敗會自動回滾並退避 `10s` 重試）；長期監聽才加 `--repeat`。
-   - `fs` 規則必填 `--path`，可用 `--events` / `--glob` / `--ignore`（禁止 `--on`）；非 `fs` 規則以 `--source` 搭配 `--on`（如 `order.created,order.*`）與 `--filter key=val`（AND 邏輯，支援 `payload.*` / `meta.*` 點分路徑），預設防抖 `0s`、滑動去重窗 `--dedupe-window 60s`。
-   - **憑證隔離與 Sidecar 環境注入紅線**：`--webhook-token-env` 與 `--webhook-hmac-env` **只能傳入環境變數名稱**（如 `WEBHOOK_HMAC_SECRET`），CLI 會拒絕明文 Token 前綴或含 `=`／空白的字串，`rules.json` 與 `events.jsonl` 絕不落地任何機密。另請注意常駐 `wake daemon` Sidecar 獨立於使用者終端機 shell，必須於 `sidecar.json` 的 `env` 欄位或作業系統使用者／系統級環境變數注入 `WEBHOOK_HMAC_SECRET` / `WEBHOOK_BEARER_TOKEN`（並重啟 Sidecar），否則 Webhook 會 fail-closed 回傳 `503`。
+   - 預設 `--once=true`（喚醒成功一次即停用；派送失敗會自動回滾並退避 `10s` 重試）；長期監聽才加 `--repeat`。臨時重複規則可加 `--expires-in 4h` 或 `--until <RFC3339>` 到期自動停用並由 `wake prune` 回收。
+   - `fs` 規則必填 `--path`，可用 `--events` / `--glob` / `--ignore`（禁止 `--on`）；非 `fs` 規則以 `--source` 搭配 `--on`（如 `order.created,order.*`）與 `--filter key=val`（AND 邏輯，支援 `payload.*` / `meta.*` 點分路徑），預設防抖 `0s`、滑動去重窗 `--dedupe-window 60s`。建完規則後可用 `wake emit --dry-run` 空跑驗證匹配、去重狀態與 Prompt 展開（不實際喚醒也不污染快取）。
+   - **憑證隔離與 Sidecar 環境注入紅線**：`--webhook-token-env` 與 `--webhook-hmac-env` **只能傳入環境變數名稱**（如 `WEBHOOK_HMAC_SECRET`），CLI 會拒絕明文 Token 前綴或含 `=`／空白的字串，`rules.json` 與 `events.jsonl` 絕不落地任何機密。另請注意常駐 `wake daemon` Sidecar 獨立於使用者終端機 shell，必須於 `sidecar.json` 的 `env` 欄位或作業系統使用者／系統級環境變數注入 `WEBHOOK_HMAC_SECRET` / `WEBHOOK_BEARER_TOKEN`（並重啟 Sidecar），否則 Webhook 會 fail-closed 回傳 `503`。若需讓瀏覽器網頁或擴充功能跨域呼叫，可明確白名單 `--webhook-cors-origin https://example.com`（禁止 `*`，自動處理 `OPTIONS` preflight 與 Chrome Private Network Access）。
 3. **檢視與清理**：
    - `wake list --all`、`wake logs --tail 20`（5 MB 自動輪轉留最新 1,000 筆）。
    - `wake disable <id>`、`wake enable <id>`、`wake remove <id>`、`wake prune --dry-run` / `wake prune --days 7`（絕不誤刪 `ACTIVE` 規則）。
@@ -65,9 +65,11 @@ wake install-sidecar
 wake add --name "新論文 PDF" --path "./downloads/papers" --glob "*.pdf" \
   --prompt "有新論文存進來了，請摘要重點：\n{{events}}"
 
-# 3. 註冊非 fs 規則並由外部腳本透過 wake emit / --stdin 推入事件
-wake add --source gcs --on "object.updated" --filter bucket=my-bucket --repeat \
+# 3. 註冊非 fs 規則並由外部腳本透過 wake emit / --stdin 推入事件（支援 --expires-in 與 --dry-run 空跑診斷）
+wake add --source gcs --on "object.updated" --filter bucket=my-bucket --repeat --expires-in 6h \
   --prompt "GCS 新物件：{{event.title}} (gen={{event.meta.generation}})"
+
+wake emit --source gcs --type object.updated --title "dry-run check" --meta bucket=my-bucket --dry-run
 
 echo '{"status":"ok"}' | wake emit --source custom --type build.done \
   --title "Nightly build finished" --dedupe-key "build-42" --payload-file -
@@ -75,9 +77,10 @@ echo '{"status":"ok"}' | wake emit --source custom --type build.done \
 # 串流 NDJSON：每行一筆 EventEnvelope（省略 source/event_type 時套用旗標預設值）
 my-watcher --ndjson | wake emit --stdin --source gcs --type object.updated
 
-# 4. Loopback Webhook Gateway 規則（Bearer + HMAC-SHA256，fail-closed）
+# 4. Loopback Webhook Gateway 規則（Bearer + HMAC-SHA256，fail-closed；可選白名單 CORS/PNA）
 wake add --source app --on "order.created" --webhook \
   --webhook-token-env WEBHOOK_BEARER_TOKEN --webhook-hmac-env WEBHOOK_HMAC_SECRET \
+  --webhook-cors-origin "https://app.example.com" \
   --prompt "收到 Webhook 事件（{{event.type}}）：{{event.title}}"
 
 # 5. 免常駐逃生口與日常管理

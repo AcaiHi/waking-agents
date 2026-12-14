@@ -26,10 +26,11 @@ const (
 
 // WebhookConfig defines optional per-rule inbound webhook authentication settings.
 type WebhookConfig struct {
-	Enabled         bool   `json:"enabled"`
-	TokenEnv        string `json:"token_env,omitempty"`
-	HMACSecretEnv   string `json:"hmac_secret_env,omitempty"`
-	SignatureHeader string `json:"signature_header,omitempty"`
+	Enabled         bool     `json:"enabled"`
+	TokenEnv        string   `json:"token_env,omitempty"`
+	HMACSecretEnv   string   `json:"hmac_secret_env,omitempty"`
+	SignatureHeader string   `json:"signature_header,omitempty"`
+	AllowedOrigins  []string `json:"allowed_origins,omitempty"`
 }
 
 // Rule defines one persistent watch or event rule managed by the daemon.
@@ -64,6 +65,7 @@ type Rule struct {
 	On           []string          `json:"on,omitempty"`
 	Filter       map[string]string `json:"filter,omitempty"`
 	DedupeWindow string            `json:"dedupe_window,omitempty"`
+	ExpiresAt    string            `json:"expires_at,omitempty"`
 	Webhook      *WebhookConfig    `json:"webhook,omitempty"`
 }
 
@@ -74,6 +76,28 @@ func (r Rule) EffectiveSource() string {
 		return "fs"
 	}
 	return s
+}
+
+// ExpiresAtTime parses the rule's optional RFC3339 expiration timestamp.
+func (r Rule) ExpiresAtTime() (time.Time, bool) {
+	raw := strings.TrimSpace(r.ExpiresAt)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// IsExpiredAt reports whether the rule has an expires_at timestamp at or before now.
+func (r Rule) IsExpiredAt(now time.Time) bool {
+	exp, ok := r.ExpiresAtTime()
+	if !ok {
+		return false
+	}
+	return !now.Before(exp)
 }
 
 // RuleFile is the persisted JSON container for all rules.
